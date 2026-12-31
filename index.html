@@ -127,6 +127,19 @@
   #modechip{position:absolute;right:16px;bottom:222px;font-size:10px;font-weight:900;letter-spacing:1.4px;
     color:#a8c8f2;opacity:.9;text-shadow:0 1px 3px rgba(0,0,0,.7);pointer-events:none}
   body.kb #touch{display:none}
+  .tpick{display:flex;gap:10px;text-align:left}
+  .tcol{flex:1;min-width:0}
+  .tlabel{font-size:9.5px;letter-spacing:1.4px;font-weight:900;color:#8fb6e8;margin:2px 0 6px}
+  .tgrid{display:grid;grid-template-columns:1fr 1fr;gap:5px}
+  .tcard{display:flex;align-items:center;gap:5px;padding:5px 6px;border-radius:9px;cursor:pointer;
+    background:rgba(255,255,255,.05);border:1px solid rgba(120,180,255,.22);pointer-events:auto}
+  .tcard span{font-size:9.5px;font-weight:800;letter-spacing:.3px;color:#dbe9ff;overflow:hidden;
+    text-overflow:ellipsis;white-space:nowrap}
+  .tcard i{width:16px;height:18px;border-radius:4px;flex:0 0 auto;font-style:normal;font-size:7px;
+    font-weight:900;display:grid;place-items:center;color:#fff;text-shadow:0 1px 2px rgba(0,0,0,.5)}
+  .tcard.sel{background:linear-gradient(160deg,rgba(47,125,255,.55),rgba(11,63,168,.55));
+    border-color:rgba(150,200,255,.75);box-shadow:0 0 12px rgba(60,140,255,.35)}
+  @media (max-width:470px){ .tgrid{grid-template-columns:1fr} .tcard span{font-size:9px} }
   #ctlstrip{position:absolute;left:50%;bottom:calc(6px + env(safe-area-inset-bottom));transform:translateX(-50%);
     display:flex;gap:5px;align-items:center;pointer-events:none;z-index:6;max-width:96vw}
   #ctlstrip .chip{display:flex;align-items:center;gap:4px;background:rgba(7,16,32,.72);
@@ -155,7 +168,7 @@
     border:1px solid var(--line);border-radius:20px;padding:20px 18px;text-align:center;
     box-shadow:0 24px 70px rgba(0,0,0,.6)}
   .card.scroll{max-height:88vh;overflow:auto}
-  #ovSet .card{position:relative}
+  #ovSet .card,#ovTeams .card{position:relative}
   .xbtn{position:absolute;top:8px;right:8px;width:40px;height:40px;border-radius:50%;
     background:rgba(255,255,255,.07);border:1px solid rgba(140,190,255,.35);color:#cfe3ff;
     font-size:18px;font-weight:900;line-height:1;cursor:pointer;display:grid;place-items:center;
@@ -401,6 +414,7 @@
     <div class="menu-list">
       <button class="mbtn play" id="btnPlay"><b>PLAY</b><small>KICK OFF NOW</small></button>
       <button class="mbtn" id="btnModes">GAME MODES</button>
+      <button class="mbtn" id="btnTeams">TEAMS</button>
       <button class="mbtn" id="btnSettings2">SETTINGS</button>
       <button class="mbtn" id="btnHow">HOW TO PLAY</button>
       <button class="mbtn" id="btnCredits">CREDITS</button>
@@ -524,6 +538,17 @@
     <button data-f="off" class="sel">OFF</button><button data-f="on">ON</button></div></div>
   <p style="font-size:11.5px;color:#8fb6e8;margin-top:12px">Desktop: WASD move, Space sprint, J pass, K shoot, L through, Q switch, E tackle, R rainbow, T spin, G knock.</p>
   <button class="btn" id="btnCloseSet">CLOSE</button>
+</div></div>
+
+<div class="overlay" id="ovTeams"><div class="card scroll" style="width:min(560px,94vw)">
+  <button class="xbtn" id="btnTeamsX" aria-label="Close" title="Close">&#10005;</button>
+  <h1>TEAMS</h1>
+  <div class="tpick">
+    <div class="tcol"><div class="tlabel">YOU PLAY AS</div><div class="tgrid" id="pickHome"></div></div>
+    <div class="tcol"><div class="tlabel">YOU PLAY AGAINST</div><div class="tgrid" id="pickAway"></div></div>
+  </div>
+  <p id="teamNote" style="font-size:11px;color:#8fb6e8;margin-top:8px">Kits are checked so the two sides never clash.</p>
+  <button class="btn" id="btnTeamsDone">DONE</button>
 </div></div>
 
 <div id="rotate">ROTATE YOUR PHONE<span>FOOTBALL 2027 is landscape only</span></div>

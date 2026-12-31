@@ -24,7 +24,9 @@ const SETTINGS = {
   fps: false,
   difficulty: 'pro',
   scale: 1,
-  half: 180
+  half: 180,
+  teamHome: 'alex',
+  teamAway: 'nile'
 };
 
 /* saved locally so the setup survives a reload */
@@ -688,6 +690,42 @@ function shirtTexture(colorNum, num, textHex) {
   return t;
 }
 
+/* the clubs: name, crest code, crest colours and a kit, plus an alternate kit
+   that is worn when the two chosen shirts are too close to tell apart */
+const TEAMS = [
+  { id: 'alex',   name: 'ALEXANDRIA', short: 'ALX', crest: ['#2f74ff', '#0b3fa8'],
+    shirt: 0x2f74ff, shorts: 0x0f2a5e, sock: 0x2f74ff, text: '#ffffff',
+    alt: { shirt: 0xffffff, shorts: 0x111827, sock: 0xffffff, text: '#0b1b34' } },
+  { id: 'nile',   name: 'NILE UTD',   short: 'NIL', crest: ['#f4f8ff', '#9fb0c8'],
+    shirt: 0xf4f8ff, shorts: 0x111827, sock: 0xf4f8ff, text: '#0b1b34',
+    alt: { shirt: 0x1b2a46, shorts: 0x0b1220, sock: 0x1b2a46, text: '#ffffff' } },
+  { id: 'cairo',  name: 'CAIRO FC',   short: 'CAI', crest: ['#d6202f', '#7d0f18'],
+    shirt: 0xd6202f, shorts: 0xffffff, sock: 0xd6202f, text: '#ffffff',
+    alt: { shirt: 0x111827, shorts: 0xffffff, sock: 0x111827, text: '#ffffff' } },
+  { id: 'giza',   name: 'GIZA STARS', short: 'GIZ', crest: ['#ffcc22', '#b8860b'],
+    shirt: 0xffcc22, shorts: 0x111827, sock: 0xffcc22, text: '#231a00',
+    alt: { shirt: 0x1b2a46, shorts: 0xffcc22, sock: 0x1b2a46, text: '#ffffff' } },
+  { id: 'sahara', name: 'SAHARA SC',  short: 'SAH', crest: ['#ff7a1a', '#a63d00'],
+    shirt: 0xff7a1a, shorts: 0x1b1b22, sock: 0xff7a1a, text: '#231a00',
+    alt: { shirt: 0xffffff, shorts: 0x1b1b22, sock: 0xffffff, text: '#231a00' } },
+  { id: 'delta',  name: 'DELTA KINGS', short: 'DEL', crest: ['#18a558', '#0b5c31'],
+    shirt: 0x18a558, shorts: 0xffffff, sock: 0x18a558, text: '#ffffff',
+    alt: { shirt: 0x111827, shorts: 0x18a558, sock: 0x111827, text: '#ffffff' } },
+  { id: 'luxor',  name: 'LUXOR CITY', short: 'LUX', crest: ['#7b3fe4', '#3f1b7a'],
+    shirt: 0x7b3fe4, shorts: 0xffffff, sock: 0x7b3fe4, text: '#ffffff',
+    alt: { shirt: 0xffffff, shorts: 0x7b3fe4, sock: 0xffffff, text: '#3f1b7a' } },
+  { id: 'redsea', name: 'RED SEA',    short: 'RED', crest: ['#00b3b3', '#006e6e'],
+    shirt: 0x00b3b3, shorts: 0x0b1220, sock: 0x00b3b3, text: '#04211f',
+    alt: { shirt: 0xffffff, shorts: 0x00b3b3, sock: 0xffffff, text: '#04211f' } }
+];
+let teamHomeSel = TEAMS[0], teamAwaySel = TEAMS[1];
+
+function colorGap(a, b) {
+  const ar = (a >> 16) & 255, ag = (a >> 8) & 255, ab = a & 255;
+  const br = (b >> 16) & 255, bg = (b >> 8) & 255, bb = b & 255;
+  return Math.abs(ar - br) + Math.abs(ag - bg) + Math.abs(ab - bb);
+}
+
 const HOME_NAMES = ['Adel', 'Karim', 'Youssef', 'Omar', 'Ali', 'Hassan', 'Tarek', 'Ziad', 'Nour', 'Saden', 'Mahmoud'];
 const AWAY_NAMES = ['Martinez', 'Rossi', 'Silva', 'Kovac', 'Diallo', 'Fischer', 'Mendes', 'Ivanov', 'Traore', 'Haddad', 'Bauer'];
 
@@ -752,6 +790,22 @@ class Player {
     this.celebrateT = 0; // running to the scorer
     this.celebTarget = null;
     this.dir = new THREE.Vector3(team, 0, 0);
+  }
+
+  rebuild(kit) {
+    if (this.mesh) {
+      scene.remove(this.mesh);
+      this.mesh.traverse((o) => {
+        if (!o.isMesh) return;
+        if (o.geometry && o.geometry !== shadowGeo) o.geometry.dispose();
+        if (o.material) { if (o.material.map) o.material.map.dispose(); o.material.dispose(); }
+      });
+    }
+    if (this.shadow) { scene.remove(this.shadow); this.shadow.material.dispose(); this.shadow = null; }
+    this.kit = kit;
+    this.build();
+    this.mesh.visible = !this.off;
+    return this.mesh;
   }
 
   build() {
@@ -1498,7 +1552,7 @@ function scoreGoal(team) {
   const scorer = ball.lastKicker;
   if (team === 1) match.scoreHome++; else match.scoreAway++;
   updateScore();
-  showBanner('GOAL!', scorer ? scorer.name.toUpperCase() + ' · ALEX ' + match.scoreHome + ' - ' + match.scoreAway + ' NILE' : '');
+  showBanner('GOAL!', scorer ? scorer.name.toUpperCase() + ' · ' + teamName(1) + ' ' + match.scoreHome + ' - ' + match.scoreAway + ' ' + teamName(-1) : '');
   if (scorer) {
     scorer.celebT = 2.6;
     for (const q of players) {
@@ -1525,7 +1579,7 @@ function scoreGoal(team) {
    --------------------------------------------------------- */
 let restart = null;   // { type, team, x, z, t }
 
-function teamName(t) { return t === 1 ? 'ALEX' : 'NILE'; }
+function teamName(t) { return t === 1 ? teamHomeSel.name : teamAwaySel.name; }
 
 function beginRestart(type, team, x, z) {
   pendingOffside = null;
@@ -1880,6 +1934,97 @@ const miniCtx = miniCv.getContext('2d');
 let hintTimer = 0, bannerTimer = 0;
 
 function updateScore() { elScore.textContent = match.scoreHome + ' - ' + match.scoreAway; }
+
+/* put the chosen clubs on the pitch and everywhere their names appear */
+function applyTeams() {
+  let home = TEAMS.find(t => t.id === SETTINGS.teamHome) || TEAMS[0];
+  let away = TEAMS.find(t => t.id === SETTINGS.teamAway) || TEAMS[1];
+  if (away.id === home.id) away = TEAMS.find(t => t.id !== home.id);
+  const clash = colorGap(home.shirt, away.shirt) < 150;
+  const awayKit = clash ? away.alt : away;
+  teamHomeSel = home; teamAwaySel = away;
+
+  const kitFor = (t) => ({ shirt: t.shirt, shorts: t.shorts, sock: t.sock,
+    text: t.text, boot: t.boot, skin: t.skin });
+  for (const p of players) {
+    const t = p.team === 1 ? home : awayKit;
+    p.rebuild({ shirt: t.shirt, shorts: t.shorts, sock: t.sock, text: t.text,
+      skin: p.kit.skin, boot: p.kit.boot });
+  }
+  drawTeamUI(clash);
+}
+
+function crestChip(el, team) {
+  if (!el) return;
+  el.textContent = team.short;
+  el.style.background = 'linear-gradient(160deg,' + team.crest[0] + ',' + team.crest[1] + ')';
+  el.style.color = team.text || '#fff';
+}
+
+function drawTeamUI(clash) {
+  const h = teamHomeSel, a = teamAwaySel;
+  const sb = document.querySelectorAll('#sb .crest');
+  if (sb[0]) crestChip(sb[0], h);
+  if (sb[1]) crestChip(sb[1], a);
+  const names = document.querySelectorAll('#sb .tname');
+  if (names[0]) names[0].textContent = h.name;
+  if (names[1]) names[1].textContent = a.name;
+  const om = document.getElementById('omark'); if (om) crestChip(om, a);
+  const oc = document.getElementById('ocard');
+  if (oc && oc.lastElementChild) oc.lastElementChild.textContent = a.name;
+  const tc = document.querySelectorAll('#ovIntro .tcrest');
+  if (tc[0]) crestChip(tc[0], h);
+  if (tc[1]) crestChip(tc[1], a);
+  const tn = document.querySelectorAll('#ovIntro .tname2');
+  if (tn[0]) tn[0].textContent = h.name;
+  if (tn[1]) tn[1].textContent = a.name;
+  const tag = document.querySelector('#ovMenu .tagline');
+  if (tag) tag.innerHTML = h.name + ' <i>vs</i> ' + a.name + ' &nbsp;·&nbsp; NIGHT CUP &nbsp;·&nbsp; 11-A-SIDE';
+  const note = document.getElementById('teamNote');
+  if (note) note.textContent = clash
+    ? a.name + ' wear their change kit so the two sides do not clash.'
+    : 'Kits are checked so the two sides never clash.';
+  refreshTeamPicks();
+}
+
+function refreshTeamPicks() {
+  for (const col of ['pickHome', 'pickAway']) {
+    const box = document.getElementById(col);
+    if (!box) continue;
+    const selId = col === 'pickHome' ? teamHomeSel.id : teamAwaySel.id;
+    [...box.children].forEach(c => c.classList.toggle('sel', c.dataset.id === selId));
+  }
+}
+
+function buildTeamPickers() {
+  for (const col of ['pickHome', 'pickAway']) {
+    const box = document.getElementById(col);
+    if (!box) continue;
+    box.innerHTML = '';
+    for (const t of TEAMS) {
+      const c = document.createElement('div');
+      c.className = 'tcard';
+      c.dataset.id = t.id;
+      c.innerHTML = '<i>' + t.short + '</i><span>' + t.name + '</span>';
+      const chip = c.querySelector('i');
+      chip.style.background = 'linear-gradient(160deg,' + t.crest[0] + ',' + t.crest[1] + ')';
+      chip.style.color = t.text || '#fff';
+      c.onclick = () => {
+        if (col === 'pickHome') {
+          if (t.id === teamAwaySel.id) { showHint('Pick a different opponent', 1200); return; }
+          SETTINGS.teamHome = t.id;
+        } else {
+          if (t.id === teamHomeSel.id) { showHint('Pick a different team to play', 1200); return; }
+          SETTINGS.teamAway = t.id;
+        }
+        saveSettings();
+        applyTeams();
+        sfx.ui();
+      };
+      box.appendChild(c);
+    }
+  }
+}
 function showHint(text, ms) { elHint.textContent = text; elHint.classList.add('show'); hintTimer = (ms || 1500) / 1000; }
 function showBanner(text, sub) {
   elBannerMain.textContent = text;
@@ -2145,7 +2290,7 @@ function hardTackle() {
       } else {
         if (p.team === 1) match.stats.foulsH++; else match.stats.foulsA++;
       freeKick = { t: 1.2, team: target.team };
-        showHint('FOUL — free kick ' + (target.team === 1 ? 'ALEX' : 'NILE'), 1400);
+        showHint('FOUL — free kick ' + teamName(target.team), 1400);
         sfx.whistle();
         placeWall(target.team, ball.pos);
       }
@@ -2414,7 +2559,7 @@ function updateMatch(dt) {
       const fs = document.getElementById('fullStats');
       if (fs) fs.innerHTML = statsHtml();
       const d = match.scoreHome - match.scoreAway;
-      document.getElementById('fullLine').textContent = d === 0 ? 'A draw.' : (d > 0 ? 'Alexandria win.' : 'Nile Utd win.');
+      document.getElementById('fullLine').textContent = d === 0 ? 'A draw.' : (d > 0 ? teamName(1) + ' win.' : teamName(-1) + ' win.');
       document.getElementById('ovFull').classList.add('show');
       sfx.whistle();
     }
@@ -2454,7 +2599,7 @@ function updateMatch(dt) {
         if (taker) {
           giveBall(taker);
           match.lastTouchTeam = taker.team;
-          showHint('Free kick ' + (taker.team === 1 ? 'ALEX' : 'NILE'), 1000);
+          showHint('Free kick ' + teamName(taker.team), 1000);
         }
         ball.cooldown = 0.3;
         freeKick = null;
@@ -2772,6 +2917,8 @@ function animate(now) {
 function boot() {
   applyQuality();
   applyTouch();
+  buildTeamPickers();
+  applyTeams();
   updateScore();
   resetPositions(1);
   setControlled(homeTeam[9]);
@@ -2808,9 +2955,16 @@ function setHud(on) { const h = document.getElementById('hud'); if (h) h.style.d
 function open(el) { if (el) el.classList.add('show'); }
 function close(el) { if (el) el.classList.remove('show'); }
 function only(el) {
-  [ovMenu, ovIntro, ovModes, ovHow, ovCredits, ovSetEl, ovPauseEl].forEach(x => { if (x && x !== el) x.classList.remove('show'); });
+  [ovMenu, ovIntro, ovModes, ovHow, ovCredits, ovSetEl, ovPauseEl, ovTeamsEl].forEach(x => { if (x && x !== el) x.classList.remove('show'); });
   open(el);
 }
+
+function openTeams() { uiClick(); only(ovTeamsEl); }
+function closeTeams() { uiClick(); applyTeams(); only(ovMenu); }
+const ovTeamsEl = document.getElementById('ovTeams');
+document.getElementById('btnTeams').onclick = () => openTeams();
+document.getElementById('btnTeamsDone').onclick = () => closeTeams();
+document.getElementById('btnTeamsX').onclick = () => closeTeams();
 
 function startIntro() {
   uiClick();
@@ -2820,7 +2974,7 @@ function startIntro() {
   app.screen = 'intro';
   app.introT = 0;
   document.getElementById('introInfo').textContent =
-    'NIGHT CUP · ' + Math.round(HALF_SECONDS / 60) + ' MINUTE HALVES · ' + DIFF.name.toUpperCase();
+    teamHomeSel.name + ' vs ' + teamAwaySel.name + ' · ' + Math.round(HALF_SECONDS / 60) + ' MINUTE HALVES · ' + DIFF.name.toUpperCase();
 }
 
 function startMatch() {
