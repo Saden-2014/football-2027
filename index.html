@@ -32,17 +32,20 @@
     background:linear-gradient(180deg,rgba(13,28,56,.94),rgba(6,14,30,.94));
     border:1px solid rgba(90,160,255,.45);
     box-shadow:0 10px 30px rgba(0,0,0,.5),inset 0 1px 0 rgba(160,200,255,.18)}
-  #sb .team{position:relative}
+  #sb .team{position:relative;flex:0 0 auto}
+  #sb #score,#sb #clock{flex:0 0 auto}
   #sb .team .tname{color:#dbe9ff}
   .team{display:flex;align-items:center;gap:7px}
   .crest{width:22px;height:24px;border-radius:5px;display:grid;place-items:center;font-size:9px;font-weight:800;letter-spacing:.5px}
   .crest.home{background:linear-gradient(160deg,#2f7dff,#0b3fa8);color:#fff}
   .crest.away{background:linear-gradient(160deg,#f4f8ff,#c3cfe2);color:#0b1b34}
-  .tname{font-weight:800;font-size:14px;letter-spacing:.6px}
+  .tname{font-weight:800;font-size:14px;letter-spacing:.6px;white-space:nowrap}
   #score{font-weight:900;font-size:22px;letter-spacing:3px;min-width:70px;text-align:center;
     text-shadow:0 0 16px rgba(80,150,255,.7)}
   #clock{font-variant-numeric:tabular-nums;font-weight:800;font-size:14px;color:var(--blue2);
-    background:rgba(20,44,88,.7);border:1px solid var(--line);padding:2px 8px;border-radius:8px}
+    background:rgba(20,44,88,.7);border:1px solid var(--line);padding:2px 8px;border-radius:8px;white-space:nowrap}
+  /* the training pill is a word, not a clock: keep it tight so the team names never wrap */
+  #clock.is-training{font-size:11.5px;letter-spacing:1.1px;padding:3px 8px;color:#bfe0ff}
 
   /* top-right controls */
   #topright{position:absolute;top:calc(8px + env(safe-area-inset-top));right:calc(8px + env(safe-area-inset-right));

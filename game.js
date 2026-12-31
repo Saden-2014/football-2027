@@ -1168,6 +1168,7 @@ function releaseStrike(p) {
   if (sh.blk) { callOffside(p.team, sh.blk); return; }
   if (p.team === 1) match.stats.shotsH++; else match.stats.shotsA++;
   sfx.lift(0.16);
+  match.shotCam = 0.85;              // the camera leans in on the strike, then goes back
   if (p === controlled) showHint('Nice shot!', 900);
 }
 
@@ -1257,6 +1258,11 @@ function giveBall(p) {
   ball.vel.set(0, 0, 0);
   ball.pos.y = BALL_R;
   ball.lastKicker = p;
+  /* a real first touch: the ball settles in front of him from wherever it arrived
+     instead of snapping to the carry point */
+  if (!p.carry) p.carry = new THREE.Vector3();
+  p.carry.set(ball.pos.x, BALL_R, ball.pos.z);
+  p.touchT = 0.22;
 }
 
 /* ---------------------------------------------------------
@@ -1298,10 +1304,14 @@ function thinkAI(p, dt) {
     /* committed to a dive: leave his velocity alone so the dive actually carries him */
     if (p.dive > 0) return;
     const ownX = -side(p.team) * (HL - 1.4);    // HIS goal, not the other one
-    const tz = THREE.MathUtils.clamp(ball.pos.z * 0.42, -GOAL_W / 2 - 1.1, GOAL_W / 2 + 1.1);
     const bd = Math.abs(ball.pos.x - ownX);
-    const off = bd > 30 ? 2.6 : bd > 14 ? 1.4 : 0.4;   // come off his line for a long ball
+    /* he stands on the line between the ball and the middle of his goal, and the closer
+       the ball is the further off his line he comes: that is what narrows the angle */
+    const near = THREE.MathUtils.clamp(1 - bd / 46, 0, 1);
+    const off = THREE.MathUtils.clamp(0.8 + 3.4 * near, 0.8, 3.2);
     const gx = THREE.MathUtils.clamp(ownX + side(p.team) * off, -HL + 0.9, HL - 0.9);
+    const kz = THREE.MathUtils.clamp(0.30 + 0.55 * near, 0.3, 0.85);
+    const tz = THREE.MathUtils.clamp(ball.pos.z * kz, -GOAL_W / 2 - 1.1, GOAL_W / 2 + 1.1);
     steerTo(p, gx, tz, 1.15, dt);
     // rush out for a loose ball in his own box
     if (!ball.owner && Math.sign(ball.pos.x) === -side(p.team) && ball.pos.distanceTo(p.pos) < 9) {
@@ -1362,7 +1372,12 @@ function thinkAI(p, dt) {
     t.x += side(p.team) * (p.role === 'ATT' ? 9 : p.role === 'MID' ? 5 : 1.5);
     t.z += THREE.MathUtils.clamp(ball.pos.z - t.z, -8, 8) * 0.25;
   } else {
-    t.x -= side(p.team) * 2;
+    /* out of possession the whole block slides toward the ball and squeezes inside,
+       instead of everyone standing on a fixed spot */
+    const slide = THREE.MathUtils.clamp(ball.pos.x * 0.34, -13, 13);
+    t.x += slide - side(p.team) * (p.role === 'ATT' ? 4.5 : 2);
+    const squeeze = p.role === 'DEF' ? 0.38 : 0.24;
+    t.z += THREE.MathUtils.clamp(ball.pos.z - t.z, -11, 11) * squeeze;
   }
   t.x = THREE.MathUtils.clamp(t.x, -HL + 4, HL - 4);
   t.z = THREE.MathUtils.clamp(t.z, -HW + 4, HW - 4);
@@ -1673,10 +1688,23 @@ function updateBallPhysics(dt) {
       fx = rx; fz = rz;
     }
     const spd = Math.hypot(p.vel.x, p.vel.z);
-    const wob = spd > 1.2 ? Math.sin(performance.now() * 0.009) * 0.07 : 0;
-    // carried slightly to his right, so his own body does not hide the ball from the camera
-    ball.pos.set(p.pos.x + fx * (0.52 + wob) - fz * 0.22, BALL_R, p.pos.z + fz * (0.52 + wob) + fx * 0.22);
+    // he pushes the ball further ahead the faster he runs, and it trails him when he cuts
+    const lead = 0.52 + Math.min(0.34, spd * 0.055);
+    if (!p.carry) p.carry = new THREE.Vector3(ball.pos.x, BALL_R, ball.pos.z);
+    const tx = p.pos.x + fx * lead - fz * 0.22;
+    const tz = p.pos.z + fz * lead + fx * 0.22;
+    // a fresh touch settles into the carry over a moment; an established dribble is tight
+    const settle = p.touchT > 0 ? 10 : 22;
+    const k = 1 - Math.exp(-settle * dt);
+    p.carry.x += (tx - p.carry.x) * k;
+    p.carry.z += (tz - p.carry.z) * k;
+    /* never let a slow settle leave the ball outside his reach */
+    const dcx = p.carry.x - p.pos.x, dcz = p.carry.z - p.pos.z;
+    const dc = Math.hypot(dcx, dcz);
+    if (dc > 1.45) { p.carry.x = p.pos.x + (dcx / dc) * 1.45; p.carry.z = p.pos.z + (dcz / dc) * 1.45; }
+    ball.pos.set(p.carry.x, BALL_R, p.carry.z);
     ball.vel.set(p.vel.x, 0, p.vel.z);
+    if (p.touchT > 0) p.touchT = Math.max(0, p.touchT - dt);
     // goalkeeper holds the ball briefly
     if (p.role === 'GK') {
       p.holdTimer += dt;
@@ -1787,6 +1815,15 @@ function tryPossession(dt) {
     }
     const saved = best.role === 'GK' && shotSpeed > 11;
     giveBall(best);
+    if (!saved && shotSpeed > 12) {
+      /* a hard ball into the feet squirts a little off the boot instead of sticking */
+      const ax = ball.pos.x - best.pos.x, az = ball.pos.z - best.pos.z;
+      const len = Math.hypot(ax, az) || 1;
+      const kick = (Math.random() < 0.5 ? -1 : 1) * Math.min(0.45, shotSpeed * 0.012);
+      best.carry.x += (-az / len) * kick;
+      best.carry.z += (ax / len) * kick;
+      best.touchT = 0.32;
+    }
     match.lastTouchTeam = best.team;
     if (best.role === 'GK') best.holdTimer = 0;
     if (saved) { showBanner('SAVED!', best.name.toUpperCase()); sfx.bounce(); sfx.ooh(0.16); match.crowdSurge = 0.5; }
@@ -3262,7 +3299,8 @@ function updateCamera(dt) {
     const ax = p.pos.x * (1 - loose) + ball.pos.x * loose + p.vel.x * lead;
     const az = p.pos.z * (1 - loose) + ball.pos.z * loose + p.vel.z * lead;
     const desk = !touchOn();
-    const zoom = SETTINGS.camDist || 1;
+    /* the shipped distance, dipped briefly while a shot is on its way */
+    const zoom = (SETTINGS.camDist || 1) * (1 - 0.18 * Math.min(1, (match.shotCam || 0) / 0.85));
     const back = (portrait ? 19 : (desk ? 14 : 13.5)) * zoom;
     const high = (portrait ? 22 : (desk ? 14 : 13.5)) * zoom;
     // stay behind him, but never so far back that the camera leaves the pitch
@@ -3297,7 +3335,10 @@ function updateHud(dt) {
   if (hudT > 0.2) {
     hudT = 0;
     const c = clockText();
-    if (c !== lastClock) { lastClock = c; elClock.textContent = c; }
+    if (c !== lastClock) {
+      lastClock = c; elClock.textContent = c;
+      elClock.classList.toggle('is-training', c === 'TRAINING');
+    }
   }
   ringMesh.position.set(controlled.pos.x, 0.045, controlled.pos.z);
   ringMesh.material.opacity = 0.55 + 0.35 * Math.abs(Math.sin(performance.now() * 0.004));
@@ -3323,6 +3364,7 @@ function updateHud(dt) {
     }
   }
   if (match.crowdSurge > 0) match.crowdSurge = Math.max(0, match.crowdSurge - dt * 0.45);
+  if (match.shotCam > 0) match.shotCam = Math.max(0, match.shotCam - dt);
   miniTimer += dt;
   if (miniTimer > 0.1) { miniTimer = 0; drawMini(); }
   if (SETTINGS.fps) {
