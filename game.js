@@ -1309,6 +1309,62 @@ function releaseStrike(p) {
   if (p === controlled) showHint('Nice shot!', 900);
 }
 
+/* ---- headers and volleys: the ball is in the air, so nobody owns it ---- */
+const AIR = { head: { contact: 0.15, end: 0.46 },
+              volley: { contact: 0.19, end: 0.50 } };
+
+function airStrike(p, mul) {
+  if (!p || p.strike || p.air || p.down > 0) return false;
+  if (ball.owner) return false;
+  const dx = ball.pos.x - p.pos.x, dz = ball.pos.z - p.pos.z;
+  const d = Math.hypot(dx, dz), y = ball.pos.y;
+  if (d > 1.55 || y < 0.35 || y > 2.45) return false;
+  const header = y > 1.30;
+  const goalX = side(p.team) * HL;
+  const gk = players.find(o => o.team !== p.team && o.role === 'GK');
+  const toGoal = Math.hypot(goalX - p.pos.x, ball.pos.z - p.pos.z);
+  let target, power, lift;
+  if (header) {
+    /* head it across the keeper, into the corner he has left */
+    let aimZ = gk ? (gk.pos.z > 0 ? -1 : 1) * (GOAL_W / 2 - 0.85) : 0;
+    aimZ += (Math.random() - 0.5) * 0.9;
+    if (toGoal < 26) {
+      target = new THREE.Vector3(goalX, 0.55, THREE.MathUtils.clamp(aimZ, -GOAL_W / 2 + 0.6, GOAL_W / 2 - 0.6));
+      power = THREE.MathUtils.clamp(9 + toGoal * 0.42, 9, 19) * (mul || 1);
+      lift = 0.4;                                     // a header is driven down, not lobbed
+    } else {
+      target = new THREE.Vector3(goalX * 0.35, 0, p.pos.z * 0.4);
+      power = 13 * (mul || 1); lift = 4.2;            // up and away
+    }
+  } else {
+    if (toGoal < 30) {
+      let aimZ = gk ? (gk.pos.z > 0 ? -1 : 1) * (GOAL_W / 2 - 1.0) : 0;
+      aimZ += (Math.random() - 0.5) * 1.1;
+      target = new THREE.Vector3(goalX, 0.6, THREE.MathUtils.clamp(aimZ, -GOAL_W / 2 + 0.6, GOAL_W / 2 - 0.6));
+      power = THREE.MathUtils.clamp(15 + toGoal * 0.45, 15, 27) * (mul || 1);
+      lift = 1.4;
+    } else {
+      target = new THREE.Vector3(goalX * 0.4, 0, p.pos.z * 0.5);
+      power = 16 * (mul || 1); lift = 5.0;
+    }
+  }
+  p.air = { t: 0, kind: header ? 'head' : 'volley', hit: false, target, power, lift };
+  p.vel.multiplyScalar(0.35);
+  p.kickT = 0;
+  return true;
+}
+
+function releaseAir(p) {
+  const a = p.air; if (!a || a.hit) return;
+  a.hit = true;
+  const dx = ball.pos.x - p.pos.x, dz = ball.pos.z - p.pos.z;
+  if (Math.hypot(dx, dz) > 2.0) return;         // it never came within reach
+  ballTo(a.target, a.power, a.lift, p);
+  match.shotCam = 0.85;
+  if (p.team === 1) match.stats.shotsH++; else match.stats.shotsA++;
+  if (p === controlled) showHint(a.kind === 'head' ? 'Header!' : 'Volley!', 900);
+}
+
 /* how crowded the lane between two points is: 0 is clear, bigger is worse */
 function laneRisk(from, to) {
   const dx = to.x - from.x, dz = to.z - from.z;
@@ -1469,6 +1525,12 @@ function thinkAI(p, dt) {
     const aimZ = THREE.MathUtils.clamp(p.pos.z * 0.7 + (Math.random() - 0.5) * 6, -HW + 5, HW - 5);
     steerTo(p, myGoal.x * 0.86, aimZ, 1.0, dt);
     return;
+  }
+
+  /* a ball in the air around head height: go and attack it */
+  if (!ball.owner && !p.air && !p.strike && ball.pos.y > 1.15 && ball.pos.y < 2.35) {
+    const ad = Math.hypot(ball.pos.x - p.pos.x, ball.pos.z - p.pos.z);
+    if (ad < 1.45 && Math.random() < dt * 5) { if (airStrike(p, 0.9)) return; }
   }
 
   const chaser = nearestToBall(p.team);
@@ -1708,6 +1770,38 @@ function animatePlayer(p, dt) {
 
   /* upright: running, kicking, keeper ready, celebration */
   mesh.rotation.y = yaw;
+  if (p.air) {
+    const A = AIR[p.air.kind];
+    const t = p.air.t;
+    const air = Math.sin(Math.PI * THREE.MathUtils.clamp(t / A.end, 0, 1));
+    const k = THREE.MathUtils.clamp(t / A.contact, 0, 1);
+    const f = THREE.MathUtils.clamp((t - A.contact) / (A.end - A.contact), 0, 1);
+    if (p.air.kind === 'head') {
+      mesh.position.y = 0.50 * air;
+      ease(mesh.rotation, 'x', -0.12 - 0.50 * k + 0.55 * f, 20, dt);
+      ease(p.headG.rotation, 'x', -0.20 - 0.30 * k + 0.45 * f, 22, dt);
+      ease(p.armL.rotation, 'x', -0.35, 14, dt);
+      ease(p.armR.rotation, 'x', -0.35, 14, dt);
+      ease(p.armL.rotation, 'z', -0.95, 14, dt);
+      ease(p.armR.rotation, 'z', 0.95, 14, dt);
+      ease(p.legL.rotation, 'x', -0.45 - 0.25 * k, 16, dt);
+      ease(p.legR.rotation, 'x', 0.30, 16, dt);
+      ease(p.kneeL.rotation, 'x', 0.75, 16, dt);
+      ease(p.kneeR.rotation, 'x', 0.45, 16, dt);
+    } else {
+      mesh.position.y = 0.55 * air;
+      ease(mesh.rotation, 'x', 0.10 + 0.16 * k, 16, dt);
+      ease(mesh.rotation, 'z', -0.16, 14, dt);
+      ease(p.legR.rotation, 'x', 0.45 - 2.55 * k + 0.9 * f, 26, dt);
+      ease(p.kneeR.rotation, 'x', 0.85 - 0.80 * k, 24, dt);
+      ease(p.legL.rotation, 'x', -0.35, 18, dt);
+      ease(p.kneeL.rotation, 'x', 0.30, 18, dt);
+      ease(p.armL.rotation, 'x', -1.15, 18, dt);
+      ease(p.armR.rotation, 'x', 0.65, 18, dt);
+      ease(p.armL.rotation, 'z', -0.35, 16, dt);
+    }
+    return;
+  }
   if (p.kickT > 0) p.kickT = Math.max(0, p.kickT - dt);
   if (p.celebT > 0) p.celebT = Math.max(0, p.celebT - dt);
 
@@ -2875,6 +2969,7 @@ function releaseCharge() {
   if (powerEl) powerEl.classList.remove('show');
   if (kind === 'shoot') {
     if (ball.owner === controlled) shoot(controlled, mul);
+    else if (airStrike(controlled, mul)) { /* header or volley struck */ }
     else if (controlled.pos.distanceTo(ball.pos) < 2.2) { giveBall(controlled); shoot(controlled, mul); }
   } else if (kind === 'pass') {
     if (ball.owner === controlled) pass(controlled, false, mul);
@@ -3314,6 +3409,12 @@ function updateMatch(dt) {
         p.strike.t += dt;
         if (!p.strike.hit && p.strike.t >= STRIKE.contact) { p.strike.hit = true; releaseStrike(p); }
         if (p.strike.t >= STRIKE.end) p.strike = null;
+      }
+      if (p.air) {
+        p.air.t += dt;
+        const A = AIR[p.air.kind];
+        if (!p.air.hit && p.air.t >= A.contact) releaseAir(p);
+        if (p.air.t >= A.end) p.air = null;
       }
       if (p.tackleCd > 0) p.tackleCd -= dt;
       if (waiting) {
@@ -3970,7 +4071,7 @@ window.__fb = {
   match, ball, players, SETTINGS, camera, scene, goalNets, ROLL_DECEL, app, DIFFICULTY, sfx,
   get diff() { return DIFF; },
   startMatch, startIntro, goMenu,
-  pass, shoot, clearBall, giveBall, doTackle, hardTackle, switchPlayer, updateMode,
+  pass, shoot, clearBall, giveBall, doTackle, hardTackle, switchPlayer, updateMode, airStrike,
   awardPenalty, beginRestart, armSwipeKick, strikeSetPiece, get swipeKick() { return swipeKick; },
   offsideBlocker, get offsideExempt() { return offsideExempt; },
   bookPlayer, sendOff, beginRestart, isOffside, placeWall, statsHtml,
