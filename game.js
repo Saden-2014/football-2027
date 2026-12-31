@@ -738,7 +738,8 @@ class Player {
     this.autoCollect = 0;
     this.diveDir = 1;
     this.tackleCd = 0;
-    this.yellows = 0;    // bookings
+    this.yellows = 0;
+    this.warned = false;   // verbal warning given    // bookings
     this.off = false;    // sent off
     this.kickT = 0;      // kicking leg animation
     this.celebT = 0;     // goal celebration
@@ -1710,6 +1711,14 @@ function bookPlayer(p, fromBehind) {
   showCard(p, 'yellow');
 }
 
+/* the referee's verbal warning: the first offence is a talking-to, not a card */
+function verbalWarning(p) {
+  p.warned = true;
+  showBanner('VERBAL WARNING', p.name.toUpperCase() + ' · no more');
+  showHint('Referee warns ' + p.name, 1400);
+  sfx.whistle();
+}
+
 /* serious foul play: a reckless challenge from behind gets a straight red */
 function straightRed(p) {
   if (p.team === 1) match.stats.cardsH++; else match.stats.cardsA++;
@@ -2082,6 +2091,7 @@ function hardTackle() {
   if (p.stamina < 0.2) { showHint('Too tired to slide in', 900); return; }
   p.tackleCd = 1.05;
   p.stamina = Math.max(0, p.stamina - 0.24);
+  const tackleSpeed = Math.hypot(p.vel.x, p.vel.z);   // how hard he is going in
   const target = ball.owner;
   const dir = new THREE.Vector3(ball.pos.x - p.pos.x, 0, ball.pos.z - p.pos.z);
   if (dir.lengthSq() > 0.001) dir.normalize();
@@ -2090,7 +2100,14 @@ function hardTackle() {
     const toTackler = new THREE.Vector3(p.pos.x - target.pos.x, 0, p.pos.z - target.pos.z);
     if (toTackler.lengthSq() > 0.001) toTackler.normalize();
     const fromBehind = toTackler.dot(target.facing) < -0.15;
-    if (Math.random() < (fromBehind ? 0.34 : 0.13)) {
+    /* Law 12: the sanction follows the nature of the challenge, not a fixed ladder.
+       Did he get the ball first, was the ball already gone, was he coming from behind,
+       and how hard was he going in? */
+    const ballGap = Math.hypot(ball.pos.x - p.pos.x, ball.pos.z - p.pos.z);
+    const ballFirst = ballGap < 0.9;
+    const late = Math.hypot(ball.pos.x - target.pos.x, ball.pos.z - target.pos.z) > 1.4;
+    const pFoul = ballFirst ? 0.10 : (fromBehind ? 0.55 : 0.30);
+    if (Math.random() < pFoul) {
       // foul: both down, ball stopped at the spot, free kick to the side that was fouled
       target.down = 1.15; target.vel.set(0, 0, 0);
       p.down = 1.35; p.vel.set(0, 0, 0);
@@ -2100,9 +2117,12 @@ function hardTackle() {
       match.lastTouchTeam = target.team;
       const ownGoalX = -side(p.team) * HL;
       const inBox = Math.abs(target.pos.x - ownGoalX) < 16.5 && Math.abs(target.pos.z) < 20.16;
-      const r = Math.random();
-      if (fromBehind && r < 0.12) straightRed(p);           // serious foul play
-      else if (r < (fromBehind ? 0.6 : 0.3)) bookPlayer(p, fromBehind);
+      /* serious foul play (excessive force, or through the man from behind): straight red.
+         reckless (no control of the challenge, ball already gone): caution.
+         careless only: free kick, and the referee may have a word. */
+      if (!ballFirst && (fromBehind || tackleSpeed > 9.5 || (late && tackleSpeed > 8))) straightRed(p);
+      else if (!ballFirst && (tackleSpeed > 5.5 || late)) bookPlayer(p, fromBehind);
+      else if (!p.warned) verbalWarning(p);
       if (inBox) {
         awardPenalty(target.team, ownGoalX);
       } else {
@@ -2877,7 +2897,7 @@ window.__fb = {
   startMatch, startIntro, goMenu,
   pass, shoot, clearBall, giveBall, doTackle, hardTackle, switchPlayer, updateMode,
   bookPlayer, sendOff, beginRestart, isOffside, placeWall, statsHtml,
-  get pendingOffside() { return pendingOffside; }, rainbowFlick,
+  get pendingOffside() { return pendingOffside; }, rainbowFlick, doTackle, hardTackle,
   get restart() { return restart; },
   get uiMode() { return uiMode; },
   get controlled() { return controlled; }
