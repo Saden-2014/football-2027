@@ -1691,7 +1691,7 @@ function updateBallPhysics(dt) {
       ball.hitPost = 1;
       ball.vel.x = -ball.vel.x * 0.55;
       ball.pos.x = Math.sign(ball.pos.x) * (HL - 0.15);
-      sfx.bounce();
+      sfx.post();
     }
     if (ball.bend) {
       // a curled strike keeps bending until it loses its spin
@@ -1789,7 +1789,7 @@ function tryPossession(dt) {
     giveBall(best);
     match.lastTouchTeam = best.team;
     if (best.role === 'GK') best.holdTimer = 0;
-    if (saved) { showBanner('SAVED!', best.name.toUpperCase()); sfx.bounce(); match.crowdSurge = 0.5; }
+    if (saved) { showBanner('SAVED!', best.name.toUpperCase()); sfx.bounce(); sfx.ooh(0.16); match.crowdSurge = 0.5; }
   }
 }
 
@@ -2183,6 +2183,7 @@ function straightRed(p) {
    --------------------------------------------------------- */
 const sfx = (() => {
   let ctx = null, crowd = null, crowdGain = null, master = null, noiseBuf = null;
+  let crowdBase = 0.2;   // the bed level for the current screen: full in a match, low in the menus
   function ensure() {
     if (ctx) return ctx;
     const AC = window.AudioContext || window.webkitAudioContext;
@@ -2201,7 +2202,7 @@ const sfx = (() => {
     crowd = ctx.createBufferSource();
     crowd.buffer = noiseBuf; crowd.loop = true;
     const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 780;
-    crowdGain = ctx.createGain(); crowdGain.gain.value = 0.16;
+    crowdGain = ctx.createGain(); crowdGain.gain.value = crowdBase;
     crowd.connect(lp); lp.connect(crowdGain); crowdGain.connect(master);
     try { crowd.start(); } catch (e) {}
     loadSamples();
@@ -2217,7 +2218,7 @@ const sfx = (() => {
   function startCrowdLoop(buf) {
     try { if (crowd) { crowd.stop(); crowd.disconnect(); } } catch (e) {}
     crowd = ctx.createBufferSource(); crowd.buffer = buf; crowd.loop = true;
-    crowdGain = ctx.createGain(); crowdGain.gain.value = 0.2;
+    crowdGain = ctx.createGain(); crowdGain.gain.value = crowdBase;
     crowd.connect(crowdGain); crowdGain.connect(master);
     try { crowd.start(); } catch (e) {}
   }
@@ -2240,6 +2241,33 @@ const sfx = (() => {
     return true;
   }
   function setVol() { if (master) master.gain.value = SETTINGS.sound ? SETTINGS.volume : 0; }
+  /* the crowd bed follows the screen: loud in a match, quiet under the menus */
+  function ambient(level, secs) {
+    crowdBase = level;
+    if (!ctx || !crowdGain) return;
+    const t = ctx.currentTime;
+    crowdGain.gain.cancelScheduledValues(t);
+    crowdGain.gain.setValueAtTime(crowdGain.gain.value, t);
+    crowdGain.gain.linearRampToValueAtTime(level, t + (secs || 0.7));
+  }
+  /* the short "ooh" a crowd makes at a near miss */
+  function ooh(amount) {
+    if (!ctx || !SETTINGS.sound) return;
+    noise(0.6, 0.09, 640);
+    if (!crowdGain) return;
+    const t = ctx.currentTime, peak = Math.min(0.45, crowdBase + (amount || 0.14));
+    crowdGain.gain.cancelScheduledValues(t);
+    crowdGain.gain.setValueAtTime(crowdGain.gain.value, t);
+    crowdGain.gain.linearRampToValueAtTime(peak, t + 0.18);
+    crowdGain.gain.linearRampToValueAtTime(crowdBase, t + 1.4);
+  }
+  /* the ball off the woodwork: a dead clack, then the crowd */
+  function postHit() {
+    if (!SETTINGS.sound) return;
+    if (!play('bounce', 0.5, 0.72)) burst(240, 0.12, 'triangle', 0.16, 90);
+    burst(300, 0.09, 'square', 0.06, 120);
+    ooh(0.2);
+  }
   function burst(freq, dur, type, gain, slide) {
     if (!ctx || !SETTINGS.sound) return;
     const o = ctx.createOscillator(), g = ctx.createGain();
@@ -2259,15 +2287,18 @@ const sfx = (() => {
     s.start(); s.stop(ctx.currentTime + dur + 0.02);
   }
   return {
-    resume, setVol,
+    resume, setVol, ambient, ooh, post: postHit,
+    get crowdLevel() { return crowdGain ? +crowdGain.gain.value.toFixed(3) : -1; },
+    get state() { return ctx ? ctx.state : 'none'; },
+    get loaded() { return Object.keys(buffers); },
     ui() { if (!SETTINGS.sound) return; burst(660, 0.05, 'sine', 0.05, 900); },
     lift(amount) {
       if (!ctx || !SETTINGS.sound || !crowdGain) return;
       const t = ctx.currentTime;
       crowdGain.gain.cancelScheduledValues(t);
       crowdGain.gain.setValueAtTime(crowdGain.gain.value, t);
-      crowdGain.gain.linearRampToValueAtTime(Math.min(0.5, 0.16 + (amount || 0.12)), t + 0.25);
-      crowdGain.gain.linearRampToValueAtTime(0.16, t + 1.8);
+      crowdGain.gain.linearRampToValueAtTime(Math.min(0.5, crowdBase + (amount || 0.12)), t + 0.25);
+      crowdGain.gain.linearRampToValueAtTime(crowdBase, t + 1.8);
     },
     kick(power) {
       if (!SETTINGS.sound) return;
@@ -2279,10 +2310,10 @@ const sfx = (() => {
       if (play('bounce', 0.35, 0.95 + Math.random() * 0.2)) return;
       burst(180, 0.06, 'sine', 0.07, 90);
     },
-    whistle() {
+    whistle(long) {
       if (!SETTINGS.sound) return;
-      if (play('whistle', 0.6)) return;
-      burst(2100, 0.28, 'square', 0.06, 2400);
+      if (play('whistle', long ? 0.7 : 0.6, long ? 0.78 : 1)) return;
+      burst(long ? 1750 : 2100, long ? 0.5 : 0.28, 'square', 0.06, long ? 1900 : 2400);
     },
     goal() {
       if (!SETTINGS.sound) return;
@@ -2293,7 +2324,7 @@ const sfx = (() => {
         crowdGain.gain.cancelScheduledValues(t);
         crowdGain.gain.setValueAtTime(crowdGain.gain.value, t);
         crowdGain.gain.linearRampToValueAtTime(0.5, t + 0.35);
-        crowdGain.gain.linearRampToValueAtTime(0.16, t + 3.2);
+        crowdGain.gain.linearRampToValueAtTime(crowdBase, t + 3.2);
       }
     }
   };
@@ -2415,6 +2446,7 @@ function showBanner(text, sub) {
 }
 
 function clockText() {
+  if (match.training) return 'TRAINING';
   if (match.half >= 3) {
     /* extra time reads as real minutes: 90:00 through 120:00 */
     const over = Math.max(0, match.clock - HALF_SECONDS * 2);
@@ -2998,7 +3030,7 @@ function updateMatch(dt) {
   }
 
   if (match.phase === 'play') {
-    match.clock += dt;
+    if (!match.training) match.clock += dt;
     if (match.half === 1 && match.clock >= HALF_SECONDS) {
       match.clock = HALF_SECONDS;
       match.phase = 'halftime';
@@ -3311,13 +3343,14 @@ function togglePause() {
   ovPause.classList.toggle('show', match.paused);
   document.getElementById('pauseSub').textContent =
     match.phase === 'kickoff' ? 'Kick off' : periodLabel();
+  sfx.ambient(match.paused ? 0.09 : 0.2, 0.4);
   if (match.paused) {
     document.getElementById('pauseScore').textContent = match.scoreHome + ' - ' + match.scoreAway;
     document.getElementById('pauseTime').textContent = clockText() + ' · ' + periodLabel();
   }
 }
 document.getElementById('btnPause').onclick = togglePause;
-document.getElementById('btnResume').onclick = () => { match.paused = false; ovPause.classList.remove('show'); };
+document.getElementById('btnResume').onclick = () => { match.paused = false; ovPause.classList.remove('show'); sfx.ambient(0.2, 0.5); };
 document.getElementById('btnRestart1').onclick = () => restartMatch();
 document.getElementById('btnRestart2').onclick = () => restartMatch();
 document.getElementById('btnSecond').onclick = () => {
@@ -3416,6 +3449,7 @@ function restartMatch() {
   document.getElementById('ovPause').classList.remove('show');
   showBanner('KICK OFF');
   sfx.whistle();
+  sfx.ambient(0.2);
 }
 
 function startSecondHalf() {
@@ -3548,6 +3582,7 @@ function startMatch() {
   setControlled(homeTeam[9]);
   showBanner('KICK OFF');
   sfx.whistle();
+  sfx.ambient(0.2);
   showHint(touchOn() ? 'Joystick to move — buttons change with the ball' : 'WASD to move — K shoot, J pass', 3600);
 }
 
@@ -3559,6 +3594,7 @@ function goMenu() {
   match.paused = true;
   menuT = 0;
   only(ovMenu);
+  sfx.ambient(0.07);
 }
 
 document.getElementById('btnPlay').onclick = startIntro;
@@ -3659,7 +3695,7 @@ window.addEventListener('touchstart', () => document.body.classList.remove('kb')
 
 /* expose a tiny debug handle for automated checks */
 window.__fb = {
-  match, ball, players, SETTINGS, camera, scene, goalNets, ROLL_DECEL, app, DIFFICULTY,
+  match, ball, players, SETTINGS, camera, scene, goalNets, ROLL_DECEL, app, DIFFICULTY, sfx,
   get diff() { return DIFF; },
   startMatch, startIntro, goMenu,
   pass, shoot, clearBall, giveBall, doTackle, hardTackle, switchPlayer, updateMode,
@@ -3779,7 +3815,7 @@ const MODES = [
   { id: 'league', name: 'LEAGUE', ic: '\uD83D\uDCCA', desc: 'Fixtures every week, table, top scorers.', ready: true },
   { id: 'international', name: 'INTERNATIONAL', ic: '\uD83C\uDF0D', desc: 'Nations only, continental and world championships.', ready: true },
   { id: 'custom', name: 'CUSTOM CUP', ic: '\uD83D\uDEE0', desc: 'Your name, your teams, your format.', ready: true },
-  { id: 'training', name: 'TRAINING', ic: '\uD83C\uDFAF', desc: 'Free practice: dribble, shoot, no clock.', ready: false }
+  { id: 'training', name: 'TRAINING', ic: '\uD83C\uDFAF', desc: 'Free practice: dribble, shoot, no clock.', ready: true }
 ];
 const STADIUMS = [
   { id: 'night', name: 'NIGHT CUP STADIUM' },
@@ -3791,7 +3827,7 @@ const DIFF_ORDER = ['beginner', 'amateur', 'pro', 'world'];
 const $ = (id) => document.getElementById(id);
 const ovAppEl = $('ovApp');
 APP.comps = APP.comps || {};
-const SCREENS = { menu: $('scrMenu'), modes: $('scrModes'), teams: $('scrTeams'), setup: $('scrSetup'), preview: $('scrPreview'), soon: $('scrSoon'), trophy: $('scrTrophy'), tm: $('scrTm') };
+const SCREENS = { menu: $('scrMenu'), modes: $('scrModes'), teams: $('scrTeams'), setup: $('scrSetup'), preview: $('scrPreview'), soon: $('scrSoon'), trophy: $('scrTrophy'), tm: $('scrTm'), stats: $('scrStats') };
 let appScreen = 'menu';
 
 function toast(msg) {
@@ -3816,6 +3852,7 @@ function showScreen(name) {
   if (name === 'preview') renderPreview();
   if (name === 'trophy') renderTrophy();
   if (name === 'tm') renderTeamMgmt();
+  if (name === 'stats') renderStats();
 }
 function openApp() {
   enterApp('menu');
@@ -3833,6 +3870,7 @@ function enterApp(screen) {
   match.paused = true;
   app.screen = 'menu';
   menuT = 0;
+  sfx.ambient(0.07);
   showScreen(screen || 'menu');
   if (typeof close === 'function') close(ovIntro);
 }
@@ -3997,6 +4035,11 @@ function startFromApp() {
   app.screen = 'match';
   setHud(true);
   startMatch();
+  match.training = APP.mode === 'training';
+  if (match.training) {
+    showBanner('TRAINING', 'no clock, no result');
+    showHint('Training: dribble, pass and shoot. The clock does not run.', 4200);
+  }
 }
 
 /* time of day and weather reach the scene: the sky, the fog and the sun */
@@ -4075,17 +4118,19 @@ openApp();
 
 /* the shortcut cards under the menu are honestly marked as not built yet */
 document.querySelectorAll('#scrMenu [data-soon]').forEach(el => {
-  const live = el.dataset.soon === 'TOURNAMENTS' || el.dataset.soon === 'LEAGUES' || el.dataset.soon === 'TEAM MANAGEMENT';
+  const live = el.dataset.soon === 'TOURNAMENTS' || el.dataset.soon === 'LEAGUES' ||
+               el.dataset.soon === 'TEAM MANAGEMENT' || el.dataset.soon === 'STATISTICS';
   if (live) {
     el.classList.remove('soon');
     el.onclick = () => {
       uiClick();
       if (el.dataset.soon === 'TEAM MANAGEMENT') { showScreen('tm'); return; }
+      if (el.dataset.soon === 'STATISTICS') { showScreen('stats'); return; }
       showScreen('modes');
     };
     return;
   }
-  el.onclick = () => { uiClick(); toast(el.dataset.soon + ' opens in the next phase'); };
+  el.onclick = () => { uiClick(); toast(el.dataset.soon + ' is not available yet'); };
 });
 
 /* remember the last result so CONTINUE has something to show */
@@ -4648,6 +4693,49 @@ function cpTrophyRecord(c) {
            champion: cpName(c.champion), me: cpName(c.me), detail: detail, when: Date.now() };
 }
 
+/* every finished tie in every saved competition, as a plain result row */
+function cpResultsOf(c) {
+  const out = [];
+  if (c.fixtures) for (const f of c.fixtures) if (f.done && f.hs != null && f.h != null && f.a != null) out.push({ h: f.h, a: f.a, hs: f.hs, as: f.as });
+  if (c.rounds) for (const r of c.rounds) for (const t of r.ties) if (t.done && t.hs != null && t.h != null && t.a != null) out.push({ h: t.h, a: t.a, hs: t.hs, as: t.as, pen: t.pen });
+  return out;
+}
+function renderStats() {
+  let played = 0, won = 0, drew = 0, lost = 0, gf = 0, ga = 0, comps = 0, best = null;
+  for (const id in (APP.comps || {})) {
+    const c = APP.comps[id];
+    const rows = cpResultsOf(c);
+    if (!rows.length) continue;
+    comps++;
+    for (const r of rows) {
+      const side = r.h === c.me ? 'h' : (r.a === c.me ? 'a' : null);
+      if (!side) continue;
+      const mf = side === 'h' ? r.hs : r.as, ma = side === 'h' ? r.as : r.hs;
+      played++; gf += mf; ga += ma;
+      if (mf > ma) won++; else if (mf === ma) drew++; else lost++;
+      const diff = mf - ma;
+      if (!best || diff > best.diff) best = { diff: diff, mf: mf, ma: ma, opp: cpName(side === 'h' ? r.a : r.h) };
+    }
+  }
+  const trophies = (APP.trophies || []).length;
+  const set = (id, txt) => { const e = $(id); if (e) e.textContent = txt; };
+  set('stPlayed', String(played));
+  set('stNote', played ? 'Across ' + comps + ' competition' + (comps === 1 ? '' : 's') + ', counting only the ties you played.'
+                      : 'No competition results yet. Start a cup or a league and every tie you play lands here.');
+  const cards = [
+    { k: 'RECORD', t: won + 'W ' + drew + 'D ' + lost + 'L', s: played ? Math.round((won / played) * 100) + '% of your matches won' : 'no matches yet' },
+    { k: 'GOALS FOR', t: String(gf), s: played ? (gf / played).toFixed(1) + ' per match' : 'no goals yet' },
+    { k: 'GOALS AGAINST', t: String(ga), s: played ? (ga / played).toFixed(1) + ' per match' : 'no goals yet' },
+    { k: 'GOAL DIFFERENCE', t: (gf - ga > 0 ? '+' : '') + (gf - ga), s: played ? 'over ' + played + (played === 1 ? ' match' : ' matches') : 'nothing played' },
+    { k: 'BIGGEST WIN', t: best && best.diff > 0 ? best.mf + '-' + best.ma : '-', s: best && best.diff > 0 ? 'against ' + best.opp : 'no win yet' },
+    { k: 'TROPHIES', t: String(trophies), s: trophies === 1 ? 'one in the cabinet' : trophies + ' in the cabinet' }
+  ];
+  const grid = $('stGrid');
+  if (grid) grid.innerHTML = cards.map(c =>
+    '<div class="tr-card' + (c.k === 'TROPHIES' && trophies ? ' won' : '') + '"><div class="k">' + c.k + '</div>' +
+    '<div class="t">' + c.t + '</div><div class="s">' + c.s + '</div></div>').join('');
+}
+
 /* every competition that has a winner gets a place in the cabinet, once */
 function cpSyncTrophies() {
   APP.trophies = APP.trophies || [];
@@ -4925,7 +5013,7 @@ function doFullTime() {
   document.getElementById('ovFull').classList.add('show');
   soShow(false);
   compOnFullTime(match.scoreHome, match.scoreAway, match.soWinner);
-  sfx.whistle();
+  sfx.whistle(true);
 }
 
 /* ---------------- shootout panel ---------------- */
