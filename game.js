@@ -749,6 +749,8 @@ const players = [];
 
 /* the shapes a manager can pick from: same 11 slots, rearranged.
    x runs own goal (-1) to opponent goal (+1), z runs across the pitch. */
+/* the away side is not managed, so it always plays the base shape */
+const AWAY_FORM = '4-4-2';
 const FORMATIONS = {
   '4-4-2': FORMATION,
   '4-3-3': [
@@ -3605,11 +3607,16 @@ function startIntro() {
   match.paused = true;
   app.screen = 'intro';
   app.introT = 0;
+  const tf = document.querySelectorAll('#ovIntro .tform');
+  if (tf[0]) tf[0].textContent = squadNow().form + ' \u00B7 HOME';
+  if (tf[1]) tf[1].textContent = AWAY_FORM + ' \u00B7 AWAY';
   document.getElementById('introInfo').textContent =
     teamHomeSel.name + ' vs ' + teamAwaySel.name + ' · ' + Math.round(HALF_SECONDS / 60) + ' MINUTE HALVES · ' + DIFF.name.toUpperCase();
 }
 
 function startMatch() {
+  /* a fresh match is never a training match unless the caller says so */
+  match.training = false;
   close(ovIntro);
   setHud(true);
   app.screen = 'match';
@@ -3903,6 +3910,8 @@ function openApp() {
 /* one door into the shell: the 3D match HUD always goes away with it, or its badges
    and hints ghost through the panel on the way back from a match */
 function enterApp(screen) {
+  /* coming back to the shell leaves training behind: the next match is a normal one */
+  if (APP.mode === 'training') { APP.mode = 'quick'; saveApp(); }
   ovAppEl.classList.add('show');
   document.body.classList.add('app-open');
   if (ovMenu) ovMenu.classList.remove('show');
@@ -4042,8 +4051,9 @@ function renderPreview() {
   if (hb) { hb.style.background = 'linear-gradient(160deg,' + h.crest[0] + ',' + h.crest[1] + ')'; hb.style.color = h.text || '#fff'; }
   if (ab) { ab.style.background = 'linear-gradient(160deg,' + a.crest[0] + ',' + a.crest[1] + ')'; ab.style.color = a.text || '#fff'; }
   set('apPvHomeName', h.name); set('apPvAwayName', a.name);
-  set('apPvHomeMeta', h.country + ' \u00B7 OVR ' + h.ovr + ' \u00B7 4-3-3');
-  set('apPvAwayMeta', a.country + ' \u00B7 OVR ' + a.ovr + ' \u00B7 4-3-3');
+  /* the home shape is whatever the manager picked; the away side always plays the base shape */
+  set('apPvHomeMeta', h.country + ' \u00B7 OVR ' + h.ovr + ' \u00B7 ' + squadNow().form);
+  set('apPvAwayMeta', a.country + ' \u00B7 OVR ' + a.ovr + ' \u00B7 ' + AWAY_FORM);
   set('apPvStadium', (STADIUMS.find(s => s.id === S.stadium) || STADIUMS[0]).name);
   set('apPvWeather', S.weather.toUpperCase() + ' \u00B7 ' + S.time.toUpperCase());
   set('apPvHalves', Math.round(S.half / 60) + ' MINUTE HALVES');
@@ -4077,7 +4087,8 @@ function startFromApp() {
   app.screen = 'match';
   setHud(true);
   startMatch();
-  match.training = APP.mode === 'training';
+  /* only a training launch is training: a competition fixture always plays for real */
+  match.training = APP.mode === 'training' && !APP.pending;
   if (match.training) {
     showBanner('TRAINING', 'no clock, no result');
     showHint('Training: dribble, pass and shoot. The clock does not run.', 4200);
