@@ -943,6 +943,7 @@ class Player {
     const skin = skins[idx % skins.length];
     const ink = kit.text || '#ffffff';
     const shirtMat = new THREE.MeshPhongMaterial({ map: shirtTexture(kit, this.num || idx + 1, this.name), shininess: 14, specular: 0x20242c });
+    this.shirtMat = shirtMat;
     const shortMat = new THREE.MeshPhongMaterial({ color: kit.shorts, shininess: 10, specular: 0x15181e });
     const sockMat = new THREE.MeshPhongMaterial({ color: kit.sock, shininess: 8, specular: 0x121418 });
     const skinMat = new THREE.MeshPhongMaterial({ color: skin, shininess: 18, specular: 0x241a12 });
@@ -1078,6 +1079,15 @@ class Player {
     return g;
   }
 
+  /* a new name and number on the same body: the shirt is the only thing that changes */
+  reskin() {
+    if (!this.shirtMat) return;
+    const old = this.shirtMat.map;
+    this.shirtMat.map = shirtTexture(this.kit, this.num || 1, this.name);
+    this.shirtMat.needsUpdate = true;
+    if (old && old.dispose) old.dispose();
+  }
+
   place(x, z) {
     this.pos.set(x, 0, z);
     this.vel.set(0, 0, 0);
@@ -1088,8 +1098,11 @@ class Player {
     const bx = ball.pos.x, bz = ball.pos.z;
     let fx = this.slot.x, fz = this.slot.z;
     // shift the whole block toward the ball
-    const push = THREE.MathUtils.clamp(bx / HL, -1, 1) * 0.45;
-    fx += push;
+    const ment = this.team === 1 ? (match.mentality || 'balanced') : 'balanced';
+    const mentMul = ment === 'attack' ? 1.28 : ment === 'defend' ? 0.78 : 1;
+    const mentBias = ment === 'attack' ? 0.10 : ment === 'defend' ? -0.10 : 0;
+    const push = THREE.MathUtils.clamp(bx / HL, -1, 1) * 0.45 * mentMul;
+    fx += push + mentBias;
     fz += THREE.MathUtils.clamp(bz / HW, -1, 1) * 0.30;
     if (side(this.team) === -1) fx = -fx;
     const x = THREE.MathUtils.clamp(fx * HL * 0.92, -HL + 3, HL - 3);
@@ -1163,6 +1176,8 @@ const match = {
   so: null,               // penalty shootout state
   soWinner: null,         // 1 or -1 once the shootout is decided
   goals: [],              // { team, name, clock } for the scorers list
+  mentality: 'balanced',  // defend | balanced | attack: how far the block pushes up
+  subsUsed: 0,            // three changes a match
   clips: [],              // recorded goal clips, oldest first, for the highlights reel
   replayClip: null, replayDelay: 0, replayCap: '',
   stats: { shotsH: 0, shotsA: 0, foulsH: 0, foulsA: 0, cardsH: 0, cardsA: 0, possH: 0, possA: 0 }
@@ -4003,6 +4018,7 @@ function restartMatch() {
   for (const p of players) { p.off = false; p.yellows = 0; if (p.mesh) p.mesh.visible = true; }
   restart = null;
   match.clips = []; match.replayClip = null; match.replayDelay = 0;
+  match.subsUsed = 0;
   reel = null;
   if (replay) { replay = null; ringMesh.visible = true; replayBadge(false); }
   match.scoreHome = 0; match.scoreAway = 0;
@@ -4113,7 +4129,7 @@ function setHud(on) { const h = document.getElementById('hud'); if (h) h.style.d
 function open(el) { if (el) el.classList.add('show'); }
 function close(el) { if (el) el.classList.remove('show'); }
 function only(el) {
-  [ovMenu, ovIntro, ovModes, ovHow, ovCredits, ovSetEl, ovPauseEl, ovTeamsEl].forEach(x => { if (x && x !== el) x.classList.remove('show'); });
+  [ovMenu, ovIntro, ovModes, ovHow, ovCredits, ovSetEl, ovPauseEl, ovTeamsEl, document.getElementById('ovMatch')].forEach(x => { if (x && x !== el) x.classList.remove('show'); });
   open(el);
 }
 
@@ -4693,6 +4709,126 @@ document.getElementById('btnFullMenu').onclick = () => goMenu();
 if (window.__fb) window.__fb.goMenu = () => goMenu();
 const _bootApp = true;
 openApp();
+
+/* ---------------------------------------------------------
+   in-match tactics and substitutions
+   ---------------------------------------------------------
+   The same squad the shell already holds, but reachable from the pause menu
+   and applied to the eleven that are actually on the pitch: a formation
+   change moves their slots, a mentality change moves the whole block, and a
+   substitution puts a bench name and number on a body that is already out
+   there, so nothing about the match state has to be rebuilt. */
+const mmFormsEl = document.getElementById('mmForms');
+const mmMentEl = document.getElementById('mmMent');
+const mmXIEl = document.getElementById('mmXI');
+const mmBenchEl = document.getElementById('mmBench');
+const mmHintEl = document.getElementById('mmSubHint');
+const MENTALITIES = [['defend', 'DEFEND'], ['balanced', 'BALANCED'], ['attack', 'ATTACK']];
+const MAX_SUBS = 3;
+let mmOut = -1;
+
+function liveHome() { return players.filter(p => p.team === 1); }
+
+function renderMatchPanel() {
+  const sq = squadNow();
+  const home = liveHome();
+  if (mmFormsEl) mmFormsEl.innerHTML = Object.keys(FORMATIONS).map(k =>
+    '<span class="cp-chip' + (sq.form === k ? ' on' : '') + '" data-mmform="' + k + '">' + k + '</span>').join('');
+  if (mmMentEl) mmMentEl.innerHTML = MENTALITIES.map(m =>
+    '<span class="cp-chip' + ((match.mentality || 'balanced') === m[0] ? ' on' : '') + '" data-mmment="' + m[0] + '">' + m[1] + '</span>').join('');
+  if (mmXIEl) mmXIEl.innerHTML = home.map((p, i) =>
+    '<div class="tm-row' + (mmOut === i ? ' sel' : '') + '" data-mmout="' + i + '"><b>' + p.num + '</b>' + p.name +
+    '<i>' + p.role + '</i></div>').join('');
+  const bench = sq.bench || [];
+  if (mmBenchEl) mmBenchEl.innerHTML = bench.length
+    ? bench.map((n, i) => '<div class="tm-row" data-mmin="' + i + '"><b>SUB</b>' + n + '</div>').join('')
+    : '<div class="tm-row"><b>--</b>no subs left</div>';
+  if (mmHintEl) mmHintEl.textContent = (match.subsUsed || 0) >= MAX_SUBS
+    ? 'Three subs used. No more changes.'
+    : mmOut >= 0 && home[mmOut]
+      ? 'Now tap a sub to bring him on for ' + home[mmOut].name + '.'
+      : 'Tap one of your eleven, then a sub, to make a change. ' + (MAX_SUBS - (match.subsUsed || 0)) + ' subs left.';
+}
+
+function setFormationLive(key) {
+  const slots = FORMATIONS[key];
+  if (!slots) return;
+  const sq = squadNow();
+  sq.form = key;
+  liveHome().forEach((p, i) => {
+    const s = slots[i] || p.slot;
+    p.slot = s;
+    p.role = s.role;
+    if (p.num !== s.num) { p.num = s.num; p.reskin(); }
+    p.baseSpeed = s.role === 'ATT' ? 7.6 : s.role === 'MID' ? 7.2 : 6.9;
+    p.speed = p.baseSpeed * (p.capMul || 1);
+  });
+  saveApp();
+  showHint('Formation: ' + key, 1600);
+  renderMatchPanel();
+}
+
+function setMentalityLive(k) {
+  match.mentality = k;
+  showHint('Mentality: ' + k.toUpperCase(), 1600);
+  renderMatchPanel();
+}
+
+function doSub(outIdx, benchIdx) {
+  const sq = squadNow();
+  const home = liveHome();
+  const out = home[outIdx];
+  const name = (sq.bench || [])[benchIdx];
+  if (!out || !name) return;
+  if ((match.subsUsed || 0) >= MAX_SUBS) { showHint('No more subs', 1400); return; }
+  const gone = out.name;
+  sq.bench.splice(benchIdx, 1);
+  sq.bench.push(gone);
+  if (sq.lineup && outIdx < sq.lineup.length) sq.lineup[outIdx] = name;
+  out.name = name;
+  out.num = (out.slot && out.slot.num) || out.num;
+  out.stamina = 1;
+  out.reskin();
+  match.subsUsed = (match.subsUsed || 0) + 1;
+  mmOut = -1;
+  saveApp();
+  showHint('SUB: ' + name + ' on for ' + gone, 2400);
+  sfx.ui();
+  renderMatchPanel();
+}
+
+const ovMatchEl = document.getElementById('ovMatch');
+function openMatchPanel() {
+  uiClick();
+  match.paused = true;
+  only(ovMatchEl);
+  renderMatchPanel();
+}
+function closeMatchPanel() {
+  uiClick();
+  if (ovMatchEl) ovMatchEl.classList.remove('show');
+  match.paused = false;
+  sfx.ambient(0.2, 0.5);
+}
+document.getElementById('btnMatchTactics').onclick = openMatchPanel;
+document.getElementById('btnMatchDone').onclick = closeMatchPanel;
+document.getElementById('btnMatchX').onclick = closeMatchPanel;
+if (mmFormsEl) mmFormsEl.onclick = (e) => {
+  const t = e.target.closest('[data-mmform]');
+  if (t) { uiClick(); setFormationLive(t.dataset.mmform); }
+};
+if (mmMentEl) mmMentEl.onclick = (e) => {
+  const t = e.target.closest('[data-mmment]');
+  if (t) { uiClick(); setMentalityLive(t.dataset.mmment); }
+};
+if (mmXIEl) mmXIEl.onclick = (e) => {
+  const t = e.target.closest('[data-mmout]');
+  if (t) { uiClick(); mmOut = +t.dataset.mmout; renderMatchPanel(); }
+};
+if (mmBenchEl) mmBenchEl.onclick = (e) => {
+  const t = e.target.closest('[data-mmin]');
+  if (t && mmOut >= 0) doSub(mmOut, +t.dataset.mmin);
+};
 
 /* the shortcut cards under the menu are honestly marked as not built yet */
 document.querySelectorAll('#scrMenu [data-soon]').forEach(el => {

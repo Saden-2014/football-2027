@@ -596,6 +596,7 @@
   <div><button class="btn" id="btnResume">RESUME</button></div>
   <div>
     <button class="btn ghost" id="btnRestart1">RESTART MATCH</button>
+    <button class="btn ghost" id="btnMatchTactics">TACTICS &amp; SUBS</button>
     <button class="btn ghost" id="btnPauseSet">SETTINGS</button>
     <button class="btn ghost" id="btnPauseMenu">MAIN MENU</button>
   </div>
@@ -625,6 +626,17 @@
   <button class="btn ghost" id="btnHighlights" style="display:none">WATCH HIGHLIGHTS</button>
   <button class="btn" id="btnRestart2">PLAY AGAIN</button>
   <button class="btn ghost" id="btnFullMenu">MAIN MENU</button>
+</div></div>
+
+<div class="overlay" id="ovMatch"><div class="card scroll">
+  <button class="xbtn" id="btnMatchX" aria-label="Close" title="Close">&#10005;</button>
+  <h1>TACTICS &amp; SUBS</h1>
+  <div class="row"><label>Formation</label><div class="seg" id="mmForms"></div></div>
+  <div class="row"><label>Mentality</label><div class="seg" id="mmMent"></div></div>
+  <p class="klist" id="mmSubHint"></p>
+  <div class="klist" id="mmXI"></div>
+  <div class="klist" id="mmBench"></div>
+  <button class="btn" id="btnMatchDone">BACK TO MATCH</button>
 </div></div>
 
 <div class="overlay" id="ovSet"><div class="card scroll">
