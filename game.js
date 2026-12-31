@@ -746,6 +746,51 @@ const FORMATION = [
 ];
 
 const players = [];
+
+/* the shapes a manager can pick from: same 11 slots, rearranged.
+   x runs own goal (-1) to opponent goal (+1), z runs across the pitch. */
+const FORMATIONS = {
+  '4-4-2': FORMATION,
+  '4-3-3': [
+    { role: 'GK', x: -0.94, z: 0.00, num: 1 },
+    { role: 'DEF', x: -0.62, z: -0.58, num: 2 },
+    { role: 'DEF', x: -0.66, z: -0.20, num: 5 },
+    { role: 'DEF', x: -0.66, z: 0.20, num: 4 },
+    { role: 'DEF', x: -0.62, z: 0.58, num: 3 },
+    { role: 'MID', x: -0.24, z: -0.34, num: 8 },
+    { role: 'MID', x: -0.30, z: 0.00, num: 6 },
+    { role: 'MID', x: -0.24, z: 0.34, num: 10 },
+    { role: 'ATT', x: 0.36, z: -0.58, num: 7 },
+    { role: 'ATT', x: 0.46, z: 0.00, num: 9 },
+    { role: 'ATT', x: 0.36, z: 0.58, num: 11 }
+  ],
+  '3-5-2': [
+    { role: 'GK', x: -0.94, z: 0.00, num: 1 },
+    { role: 'DEF', x: -0.66, z: -0.42, num: 5 },
+    { role: 'DEF', x: -0.72, z: 0.00, num: 4 },
+    { role: 'DEF', x: -0.66, z: 0.42, num: 6 },
+    { role: 'MID', x: -0.30, z: -0.68, num: 2 },
+    { role: 'MID', x: -0.22, z: -0.30, num: 8 },
+    { role: 'MID', x: -0.26, z: 0.00, num: 14 },
+    { role: 'MID', x: -0.22, z: 0.30, num: 10 },
+    { role: 'MID', x: -0.30, z: 0.68, num: 3 },
+    { role: 'ATT', x: 0.40, z: -0.24, num: 9 },
+    { role: 'ATT', x: 0.40, z: 0.24, num: 11 }
+  ],
+  '5-3-2': [
+    { role: 'GK', x: -0.94, z: 0.00, num: 1 },
+    { role: 'DEF', x: -0.60, z: -0.68, num: 2 },
+    { role: 'DEF', x: -0.70, z: -0.34, num: 5 },
+    { role: 'DEF', x: -0.76, z: 0.00, num: 4 },
+    { role: 'DEF', x: -0.70, z: 0.34, num: 6 },
+    { role: 'DEF', x: -0.60, z: 0.68, num: 3 },
+    { role: 'MID', x: -0.24, z: -0.34, num: 8 },
+    { role: 'MID', x: -0.28, z: 0.00, num: 14 },
+    { role: 'MID', x: -0.24, z: 0.34, num: 10 },
+    { role: 'ATT', x: 0.40, z: -0.24, num: 9 },
+    { role: 'ATT', x: 0.40, z: 0.24, num: 11 }
+  ]
+};
 const ball = {
   pos: new THREE.Vector3(0, BALL_R, 0),
   vel: new THREE.Vector3(),
@@ -771,6 +816,7 @@ class Player {
     this.stamina = 1;
     this.baseSpeed = slot.role === 'ATT' ? 7.6 : slot.role === 'MID' ? 7.2 : 6.9;
     this.speed = this.baseSpeed;
+    this.capMul = 1;      // the captain's armband is worth a little more
     this.legPhase = Math.random() * 6;
     this.mesh = null;
     this.thinkTimer = Math.random() * 0.2;
@@ -1006,7 +1052,7 @@ function resetPositions(kickoffTeam) {
     p.facing.set(side(p.team), 0, 0);
     p.stamina = Math.min(1, p.stamina + 0.35);
     // the away side is the one the difficulty setting tunes
-    p.speed = p.baseSpeed * (p.team === -1 ? DIFF.speed : 1);
+    p.speed = p.baseSpeed * (p.capMul || 1) * (p.team === -1 ? DIFF.speed : 1);
   }
   // the kicking side starts with the ball at the centre spot
   const kicker = players.find(p => p.team === kickoffTeam && p.role === 'MID' && !p.off)
@@ -3290,6 +3336,7 @@ function applyMatchContext() {
   match.knockout = !!(p && (p.where === 'ko' || p.where === 'cup'));
   match.et = 0; match.so = null; match.soWinner = null; match.goals = [];
   soShow(false);
+  applySquad();
 }
 
 function restartMatch() {
@@ -3655,11 +3702,13 @@ const APP = {
       if (s.lastResult) APP.lastResult = s.lastResult;
       if (s.comps) APP.comps = s.comps;
       if (s.activeComp) APP.activeComp = s.activeComp;
+      if (s.squad) APP.squad = s.squad;
+      if (s.trophies) APP.trophies = s.trophies;
     }
   } catch (e) {}
 })();
 function saveApp() {
-  try { localStorage.setItem(SAVE_KEY, JSON.stringify({ home: APP.home, away: APP.away, mode: APP.mode, setup: APP.setup, lastResult: APP.lastResult, comps: APP.comps, activeComp: APP.activeComp })); } catch (e) {}
+  try { localStorage.setItem(SAVE_KEY, JSON.stringify({ home: APP.home, away: APP.away, mode: APP.mode, setup: APP.setup, lastResult: APP.lastResult, comps: APP.comps, activeComp: APP.activeComp, squad: APP.squad, trophies: APP.trophies })); } catch (e) {}
 }
 
 const MODES = [
@@ -3682,7 +3731,7 @@ const DIFF_ORDER = ['beginner', 'amateur', 'pro', 'world'];
 const $ = (id) => document.getElementById(id);
 const ovAppEl = $('ovApp');
 APP.comps = APP.comps || {};
-const SCREENS = { menu: $('scrMenu'), modes: $('scrModes'), teams: $('scrTeams'), setup: $('scrSetup'), preview: $('scrPreview'), soon: $('scrSoon') };
+const SCREENS = { menu: $('scrMenu'), modes: $('scrModes'), teams: $('scrTeams'), setup: $('scrSetup'), preview: $('scrPreview'), soon: $('scrSoon'), trophy: $('scrTrophy'), tm: $('scrTm') };
 let appScreen = 'menu';
 
 function toast(msg) {
@@ -3705,9 +3754,18 @@ function showScreen(name) {
   if (name === 'teams') renderTeams();
   if (name === 'setup') renderSetup();
   if (name === 'preview') renderPreview();
+  if (name === 'trophy') renderTrophy();
+  if (name === 'tm') renderTeamMgmt();
 }
 function openApp() {
+  enterApp('menu');
+}
+
+/* one door into the shell: the 3D match HUD always goes away with it, or its badges
+   and hints ghost through the panel on the way back from a match */
+function enterApp(screen) {
   ovAppEl.classList.add('show');
+  document.body.classList.add('app-open');
   if (ovMenu) ovMenu.classList.remove('show');
   if (ovIntro) ovIntro.classList.remove('show');
   if (ovPauseEl) ovPauseEl.classList.remove('show');
@@ -3715,7 +3773,7 @@ function openApp() {
   match.paused = true;
   app.screen = 'menu';
   menuT = 0;
-  showScreen('menu');
+  showScreen(screen || 'menu');
   if (typeof close === 'function') close(ovIntro);
 }
 
@@ -3862,6 +3920,7 @@ function startFromApp() {
   applyWeatherLook();
   saveApp();
   ovAppEl.classList.remove('show');
+  document.body.classList.remove('app-open');
   const _bfm = document.getElementById('btnFullMenu');
   if (_bfm) { _bfm.textContent = 'MAIN MENU'; _bfm.onclick = () => goMenu(); }
   app.screen = 'match';
@@ -3892,9 +3951,8 @@ document.querySelectorAll('#ovApp [data-go]').forEach(el => {
     uiClick();
     if (go === 'settings') { app.returnTo = 'app'; ovAppEl.classList.remove('show'); only(ovSetEl); return; }
     if (go === 'trophies') {
-      $('apSoonTitle').innerHTML = 'TROPHY <span>ROOM</span>';
-      $('apSoonBody').textContent = 'Trophies arrive with the competition engines in the next phase: every cup and league you win will be kept here with the score of the final.';
-      showScreen('soon'); return;
+      cpSyncTrophies();
+      showScreen('trophy'); return;
     }
     showScreen(go);
   };
@@ -3935,10 +3993,14 @@ openApp();
 
 /* the shortcut cards under the menu are honestly marked as not built yet */
 document.querySelectorAll('#scrMenu [data-soon]').forEach(el => {
-  const live = el.dataset.soon === 'TOURNAMENTS' || el.dataset.soon === 'LEAGUES';
+  const live = el.dataset.soon === 'TOURNAMENTS' || el.dataset.soon === 'LEAGUES' || el.dataset.soon === 'TEAM MANAGEMENT';
   if (live) {
     el.classList.remove('soon');
-    el.onclick = () => { uiClick(); showScreen('modes'); };
+    el.onclick = () => {
+      uiClick();
+      if (el.dataset.soon === 'TEAM MANAGEMENT') { showScreen('tm'); return; }
+      showScreen('modes');
+    };
     return;
   }
   el.onclick = () => { uiClick(); toast(el.dataset.soon + ' opens in the next phase'); };
@@ -4109,7 +4171,7 @@ function cpPlay(c, nx) {
 
 function cpAdvance(c) {
   if (c.kind === 'league') {
-    if (c.fixtures.every(f => f.done)) c.champion = cpTable(c.teamIds, c.fixtures)[0].id;
+    if (c.fixtures.every(f => f.done)) { c.champion = cpTable(c.teamIds, c.fixtures)[0].id; cpSyncTrophies(); }
     return;
   }
   /* during the group stage there is no bracket yet: advancing it here used to
@@ -4118,7 +4180,7 @@ function cpAdvance(c) {
   if (!c.rounds) return;
   const r = c.rounds[c.ri];
   if (!r || r.ties.some(t => !t.done)) return;
-  if (c.ri === c.rounds.length - 1) { c.champion = r.ties[0].winner; return; }
+  if (c.ri === c.rounds.length - 1) { c.champion = r.ties[0].winner; cpSyncTrophies(); return; }
   const nxt = c.rounds[c.ri + 1];
   nxt.ties.forEach((t, i) => { t.h = r.ties[2 * i].winner; t.a = r.ties[2 * i + 1].winner; });
   c.ri++;
@@ -4165,7 +4227,7 @@ function compOnFullTime(hs, as, penWinner) {
   const b = document.getElementById('btnFullMenu');
   if (b) {
     b.textContent = 'COMPETITION';
-    b.onclick = () => { document.getElementById('ovFull').classList.remove('show'); ovAppEl.classList.add('show'); showScreen('comp'); };
+    b.onclick = () => { document.getElementById('ovFull').classList.remove('show'); enterApp('comp'); };
   }
   toast('Result recorded in ' + cpKindName(c.kind));
 }
@@ -4411,6 +4473,129 @@ function renderComp() {
 if (APP.activeComp && APP.comps[APP.activeComp] && APP.comps[APP.activeComp].champion === null) {
   /* a saved competition survives a reload */
   console.log('[fb] competition resumed:', APP.activeComp);
+}
+
+/* =========================================================
+   PHASE 4: team management and the trophy room
+   ========================================================= */
+const BENCH_NAMES = ['Fathy', 'Saleh', 'Kamal', 'Rashad', 'Aziz'];
+
+function squadNow() {
+  if (!APP.squad || !APP.squad.lineup || APP.squad.lineup.length !== 11) {
+    APP.squad = { form: '4-4-2', captain: 9, lineup: HOME_NAMES.slice(0, 11), bench: BENCH_NAMES.slice() };
+  }
+  if (!APP.squad.bench || !APP.squad.bench.length) APP.squad.bench = BENCH_NAMES.slice();
+  if (!FORMATIONS[APP.squad.form]) APP.squad.form = '4-4-2';
+  if (!(APP.squad.captain >= 0 && APP.squad.captain < 11)) APP.squad.captain = 9;
+  return APP.squad;
+}
+
+/* the manager's choices reach the pitch here, at the start of every match */
+function applySquad() {
+  const sq = squadNow();
+  const slots = FORMATIONS[sq.form] || FORMATIONS['4-4-2'];
+  const home = players.filter(p => p.team === 1);
+  home.forEach((p, i) => {
+    const s = slots[i] || p.slot;
+    p.slot = s;
+    p.role = s.role;
+    p.num = s.num;
+    p.baseSpeed = s.role === 'ATT' ? 7.6 : s.role === 'MID' ? 7.2 : 6.9;
+    p.capMul = (i === sq.captain) ? 1.035 : 1;
+    p.speed = p.baseSpeed * p.capMul;
+    if (sq.lineup[i]) p.name = sq.lineup[i];
+  });
+}
+
+let tmPick = -1;
+function renderTeamMgmt() {
+  const sq = squadNow();
+  const forms = $('tmForms'), xi = $('tmXI'), bench = $('tmBench');
+  if (!forms || !xi) return;
+  const slots = FORMATIONS[sq.form] || FORMATIONS['4-4-2'];
+  forms.innerHTML = Object.keys(FORMATIONS).map(k =>
+    '<span class="cp-chip' + (sq.form === k ? ' on' : '') + '" data-form="' + k + '">' + k + '</span>').join('');
+  xi.innerHTML = sq.lineup.map((n, i) => {
+    const s = slots[i] || { role: 'MID', num: 0 };
+    return '<div class="tm-row' + (tmPick === i ? ' sel' : '') + '" data-starter="' + i + '"><b>' + s.num + '</b>' + n +
+      '<i>' + s.role + '</i><span class="cap' + (sq.captain === i ? ' on' : '') + '" data-cap="' + i + '">C</span></div>';
+  }).join('');
+  bench.innerHTML = sq.bench.map((n, i) =>
+    '<div class="tm-row" data-sub="' + i + '"><b>SUB</b>' + n + '</div>').join('');
+  const hint = $('tmHint'), capNote = $('tmCapNote');
+  if (hint) hint.textContent = tmPick >= 0
+    ? 'Now tap a sub to bring him on for ' + sq.lineup[tmPick] + '.'
+    : 'Tap a starter, then a sub, to swap them. Everything here applies from the next kick off.';
+  if (capNote) capNote.textContent = 'Captain: ' + sq.lineup[sq.captain] + '. Tap the C on a starter to hand him the armband; he gets a small edge.';
+
+  forms.querySelectorAll('[data-form]').forEach(el => el.onclick = () => {
+    uiClick(); sq.form = el.dataset.form; tmPick = -1; saveApp(); renderTeamMgmt();
+    toast('Shape: ' + sq.form);
+  });
+  xi.querySelectorAll('[data-cap]').forEach(el => el.onclick = (ev) => {
+    ev.stopPropagation();
+    uiClick(); sq.captain = parseInt(el.dataset.cap, 10); saveApp(); renderTeamMgmt();
+    toast('Captain: ' + sq.lineup[sq.captain]);
+  });
+  xi.querySelectorAll('[data-starter]').forEach(el => el.onclick = () => {
+    uiClick(); const i = parseInt(el.dataset.starter, 10); tmPick = (tmPick === i ? -1 : i); renderTeamMgmt();
+  });
+  bench.querySelectorAll('[data-sub]').forEach(el => el.onclick = () => {
+    uiClick(); const j = parseInt(el.dataset.sub, 10);
+    if (tmPick < 0) { toast('Pick a starter first'); return; }
+    const out = sq.lineup[tmPick], inn = sq.bench[j];
+    sq.lineup[tmPick] = inn; sq.bench[j] = out;
+    tmPick = -1; saveApp(); renderTeamMgmt();
+    toast(inn + ' in for ' + out);
+  });
+}
+
+function cpTrophyRecord(c) {
+  const kind = c.kind === 'league' ? 'LEAGUE' : c.kind === 'cup' ? 'KNOCKOUT CUP' : 'TOURNAMENT';
+  let detail = '';
+  if (c.kind === 'league') {
+    const row = cpTable(c.teamIds, c.fixtures).find(r => r.id === c.champion);
+    if (row) detail = row.pts + ' points, ' + row.w + 'W ' + row.d + 'D ' + row.l + 'L';
+  } else if (c.rounds && c.rounds.length) {
+    const fin = c.rounds[c.rounds.length - 1].ties[0];
+    if (fin && fin.hs != null && fin.h != null) {
+      detail = 'final ' + cpName(fin.h) + ' ' + fin.hs + ' - ' + fin.as + ' ' + cpName(fin.a) + (fin.pen ? ' on pens' : '');
+    }
+  }
+  return { comp: c.id, kind: kind, size: c.size, won: c.champion === c.me,
+           champion: cpName(c.champion), me: cpName(c.me), detail: detail, when: Date.now() };
+}
+
+/* every competition that has a winner gets a place in the cabinet, once */
+function cpSyncTrophies() {
+  APP.trophies = APP.trophies || [];
+  let added = 0;
+  for (const id in APP.comps) {
+    const c = APP.comps[id];
+    if (!c || c.champion == null) continue;
+    if (APP.trophies.some(t => t.comp === id)) continue;
+    APP.trophies.push(cpTrophyRecord(c));
+    added++;
+  }
+  if (added) saveApp();
+  return added;
+}
+
+function renderTrophy() {
+  cpSyncTrophies();
+  const list = (APP.trophies || []).slice().sort((a, b) => (b.won - a.won) || (b.when - a.when));
+  const won = list.filter(t => t.won).length;
+  const w = $('trWon'), note = $('trNote'), grid = $('trGrid');
+  if (w) w.textContent = won;
+  if (note) note.textContent = list.length
+    ? won + ' won from ' + list.length + ' competition' + (list.length === 1 ? '' : 's') + ' finished. Every cup and league you win is kept here with the score of the final.'
+    : 'No trophies yet. Win a cup or a league and it lands here, with the score of the final.';
+  if (!grid) return;
+  grid.innerHTML = list.length ? list.map(t =>
+    '<div class="tr-card' + (t.won ? ' won' : '') + '"><div class="k">' + t.kind + ' \u00B7 ' + t.size + ' TEAMS</div>' +
+    '<div class="t">' + t.champion + '</div>' +
+    '<div class="s">' + (t.won ? 'Your club won it' : 'Your club did not win it') + (t.detail ? ' \u00B7 ' + t.detail : '') + '</div></div>'
+  ).join('') : '<div class="tr-empty" style="grid-column:1/-1">Nothing in the cabinet yet. Play a knockout cup, a league or a tournament through to the end and the winner appears here with the score of the final.</div>';
 }
 
 /* =========================================================
