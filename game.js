@@ -3424,6 +3424,7 @@ document.getElementById('btnPauseSet').onclick = () => { uiClick(); app.returnTo
 function closeSettings() {
   uiClick();
   if (app.returnTo === 'menu') { app.returnTo = null; only(ovMenu); match.paused = true; }
+  else if (app.returnTo === 'app') { app.returnTo = null; close(ovSetEl); openApp(); }
   else if (app.returnTo === 'pause') { app.returnTo = null; only(ovPauseEl); match.paused = true; }
   else { close(ovSetEl); match.paused = false; }
 }
@@ -3514,3 +3515,379 @@ window.__fb = {
   get uiMode() { return uiMode; },
   get controlled() { return controlled; }
 };
+
+/* =========================================================
+   APP SHELL: main menu, mode selection, team select, setup, preview
+   ========================================================= */
+const TEAM_META = {
+  alex:  { country: 'EGY', cat: 'club', ovr: 84, att: 85, mid: 84, def: 82 },
+  nile:  { country: 'EGY', cat: 'club', ovr: 82, att: 83, mid: 81, def: 80 },
+  cairo: { country: 'EGY', cat: 'club', ovr: 83, att: 84, mid: 82, def: 81 },
+  giza:  { country: 'EGY', cat: 'club', ovr: 79, att: 80, mid: 78, def: 78 },
+  sahara:{ country: 'EGY', cat: 'club', ovr: 77, att: 79, mid: 76, def: 75 },
+  delta: { country: 'EGY', cat: 'club', ovr: 80, att: 79, mid: 82, def: 79 },
+  luxor: { country: 'EGY', cat: 'club', ovr: 78, att: 78, mid: 79, def: 76 },
+  redsea:{ country: 'EGY', cat: 'club', ovr: 76, att: 75, mid: 77, def: 76 }
+};
+TEAMS.push(
+  { id: 'sinai', name: 'SINAI WOLVES', short: 'SIN', crest: ['#4a5568', '#1a202c'],
+    shirt: 0x4a5568, shorts: 0x111827, sock: 0x4a5568, text: '#ffffff',
+    alt: { shirt: 0xffffff, shorts: 0x4a5568, sock: 0xffffff, text: '#1a202c' },
+    country: 'EGY', cat: 'club', ovr: 75, att: 74, mid: 76, def: 75 },
+  { id: 'aswan', name: 'ASWAN PHARAOHS', short: 'ASW', crest: ['#ffcc22', '#123a7a'],
+    shirt: 0xffcc22, shorts: 0x123a7a, sock: 0xffcc22, text: '#1a1200',
+    alt: { shirt: 0x123a7a, shorts: 0xffcc22, sock: 0x123a7a, text: '#ffffff' },
+    country: 'EGY', cat: 'club', ovr: 78, att: 80, mid: 77, def: 76 },
+  { id: 'petro', name: 'PETRO CLUB', short: 'PET', crest: ['#123a7a', '#ff7a1a'],
+    shirt: 0x123a7a, shorts: 0x0b1220, sock: 0x123a7a, text: '#ffffff',
+    alt: { shirt: 0xff7a1a, shorts: 0x0b1220, sock: 0xff7a1a, text: '#1a0d00' },
+    country: 'EGY', cat: 'club', ovr: 77, att: 77, mid: 78, def: 75 },
+  { id: 'tanta', name: 'TANTA UNITED', short: 'TAN', crest: ['#8e1d3a', '#4a0f1e'],
+    shirt: 0x8e1d3a, shorts: 0xffffff, sock: 0x8e1d3a, text: '#ffffff',
+    alt: { shirt: 0xffffff, shorts: 0x8e1d3a, sock: 0xffffff, text: '#4a0f1e' },
+    country: 'EGY', cat: 'club', ovr: 74, att: 73, mid: 75, def: 74 },
+  { id: 'neagles', name: 'NILE EAGLES', short: 'EGY', crest: ['#d6202f', '#0b1220'],
+    shirt: 0xd6202f, shorts: 0xffffff, sock: 0xd6202f, text: '#ffffff',
+    alt: { shirt: 0xffffff, shorts: 0xd6202f, sock: 0xffffff, text: '#0b1220' },
+    country: 'EGY', cat: 'nation', ovr: 86, att: 87, mid: 85, def: 85 },
+  { id: 'atlas', name: 'ATLAS LIONS', short: 'MAR', crest: ['#c8102e', '#006233'],
+    shirt: 0xc8102e, shorts: 0x006233, sock: 0xc8102e, text: '#ffffff',
+    alt: { shirt: 0x006233, shorts: 0xc8102e, sock: 0x006233, text: '#ffffff' },
+    country: 'MAR', cat: 'nation', ovr: 87, att: 87, mid: 87, def: 86 },
+  { id: 'teranga', name: 'TERANGA STARS', short: 'SEN', crest: ['#00853f', '#fdef42'],
+    shirt: 0x00853f, shorts: 0xffffff, sock: 0x00853f, text: '#fdef42',
+    alt: { shirt: 0xffffff, shorts: 0x00853f, sock: 0xffffff, text: '#00602c' },
+    country: 'SEN', cat: 'nation', ovr: 84, att: 85, mid: 83, def: 83 },
+  { id: 'supereg', name: 'SUPER EAGLES', short: 'NGA', crest: ['#008751', '#ffffff'],
+    shirt: 0x008751, shorts: 0xffffff, sock: 0x008751, text: '#ffffff',
+    alt: { shirt: 0xffffff, shorts: 0x008751, sock: 0xffffff, text: '#005c38' },
+    country: 'NGA', cat: 'nation', ovr: 85, att: 86, mid: 84, def: 83 },
+  { id: 'samba', name: 'SAMBA XI', short: 'BRA', crest: ['#ffd400', '#009c3b'],
+    shirt: 0xffd400, shorts: 0x0047ab, sock: 0xffd400, text: '#003018',
+    alt: { shirt: 0x0047ab, shorts: 0xffd400, sock: 0x0047ab, text: '#ffffff' },
+    country: 'BRA', cat: 'nation', ovr: 90, att: 92, mid: 90, def: 87 },
+  { id: 'pampas', name: 'PAMPAS XI', short: 'ARG', crest: ['#75aadb', '#ffffff'],
+    shirt: 0x75aadb, shorts: 0xffffff, sock: 0x75aadb, text: '#0b1b34',
+    alt: { shirt: 0x0b1b34, shorts: 0x75aadb, sock: 0x0b1b34, text: '#ffffff' },
+    country: 'ARG', cat: 'nation', ovr: 90, att: 91, mid: 89, def: 88 },
+  { id: 'ironxi', name: 'IRON XI', short: 'GER', crest: ['#ffffff', '#111827'],
+    shirt: 0xffffff, shorts: 0x111827, sock: 0xffffff, text: '#111827',
+    alt: { shirt: 0x111827, shorts: 0xffffff, sock: 0x111827, text: '#ffffff' },
+    country: 'GER', cat: 'nation', ovr: 88, att: 88, mid: 89, def: 87 },
+  { id: 'iberia', name: 'IBERIA XI', short: 'ESP', crest: ['#c60b1e', '#ffc400'],
+    shirt: 0xc60b1e, shorts: 0x1b2a46, sock: 0xc60b1e, text: '#ffc400',
+    alt: { shirt: 0xffc400, shorts: 0xc60b1e, sock: 0xffc400, text: '#5a1000' },
+    country: 'ESP', cat: 'nation', ovr: 89, att: 89, mid: 90, def: 88 }
+);
+for (const t of TEAMS) {
+  const m = TEAM_META[t.id] || { country: t.country || 'EGY', cat: t.cat || 'club', ovr: t.ovr || 78, att: t.att || 78, mid: t.mid || 78, def: t.def || 78 };
+  t.country = t.country || m.country; t.cat = t.cat || m.cat;
+  t.ovr = t.ovr || m.ovr; t.att = t.att || m.att; t.mid = t.mid || m.mid; t.def = t.def || m.def;
+}
+
+const SAVE_KEY = 'fb2027.save.v1';
+const APP = {
+  home: 'alex', away: 'nile', mode: 'quick', filter: 'all', query: '',
+  setup: { stadium: 'night', diff: 'pro', half: 180, weather: 'clear', time: 'night', extraTime: false, penalties: false, awayKit: 'auto' },
+  lastResult: null
+};
+(function loadApp() {
+  try {
+    const raw = localStorage.getItem(SAVE_KEY);
+    if (raw) {
+      const s = JSON.parse(raw);
+      if (s.home) APP.home = s.home;
+      if (s.away) APP.away = s.away;
+      if (s.mode) APP.mode = s.mode;
+      if (s.setup) Object.assign(APP.setup, s.setup);
+      if (s.lastResult) APP.lastResult = s.lastResult;
+    }
+  } catch (e) {}
+})();
+function saveApp() {
+  try { localStorage.setItem(SAVE_KEY, JSON.stringify({ home: APP.home, away: APP.away, mode: APP.mode, setup: APP.setup, lastResult: APP.lastResult })); } catch (e) {}
+}
+
+const MODES = [
+  { id: 'quick', name: 'QUICK MATCH', ic: '\u26BD', desc: 'One match with the teams you pick, straight to kick off.', ready: true },
+  { id: 'friendly', name: 'FRIENDLY', ic: '\uD83E\uDD1D', desc: 'Same match engine with nothing riding on the result.', ready: true },
+  { id: 'tournament', name: 'TOURNAMENT', ic: '\uD83C\uDFC6', desc: 'Groups then knockout, trophy for the winner.', ready: false },
+  { id: 'cup', name: 'KNOCKOUT CUP', ic: '\uD83E\uDD47', desc: 'Single elimination bracket from 4 to 32 teams.', ready: false },
+  { id: 'league', name: 'LEAGUE', ic: '\uD83D\uDCCA', desc: 'Fixtures every week, table, top scorers.', ready: false },
+  { id: 'international', name: 'INTERNATIONAL', ic: '\uD83C\uDF0D', desc: 'Nations only, continental and world championships.', ready: false },
+  { id: 'custom', name: 'CUSTOM CUP', ic: '\uD83D\uDEE0', desc: 'Your name, your teams, your format.', ready: false },
+  { id: 'training', name: 'TRAINING', ic: '\uD83C\uDFAF', desc: 'Free practice: dribble, shoot, no clock.', ready: false }
+];
+const STADIUMS = [
+  { id: 'night', name: 'NIGHT CUP STADIUM' },
+  { id: 'harbour', name: 'HARBOUR ARENA' },
+  { id: 'delta', name: 'DELTA PARK' }
+];
+const DIFF_ORDER = ['beginner', 'amateur', 'pro', 'world'];
+
+const $ = (id) => document.getElementById(id);
+const ovAppEl = $('ovApp');
+const SCREENS = { menu: $('scrMenu'), modes: $('scrModes'), teams: $('scrTeams'), setup: $('scrSetup'), preview: $('scrPreview'), soon: $('scrSoon') };
+let appScreen = 'menu';
+
+function toast(msg) {
+  const t = $('apToast'); if (!t) return;
+  t.textContent = msg; t.classList.add('show');
+  clearTimeout(t._t); t._t = setTimeout(() => t.classList.remove('show'), 1800);
+}
+function teamById(id) { return TEAMS.find(t => t.id === id) || TEAMS[0]; }
+function hexOf(n) { return '#' + n.toString(16).padStart(6, '0'); }
+
+function showScreen(name) {
+  appScreen = name;
+  for (const k in SCREENS) SCREENS[k].classList.toggle('show', k === name);
+  document.querySelectorAll('#ovApp .ap-ri').forEach(b => {
+    const g = b.dataset.go;
+    b.classList.toggle('sel', g === name || (g === 'menu' && name === 'menu'));
+  });
+  if (name === 'menu') renderMenu();
+  if (name === 'modes') renderModes();
+  if (name === 'teams') renderTeams();
+  if (name === 'setup') renderSetup();
+  if (name === 'preview') renderPreview();
+}
+function openApp() {
+  ovAppEl.classList.add('show');
+  if (ovMenu) ovMenu.classList.remove('show');
+  if (ovIntro) ovIntro.classList.remove('show');
+  if (ovPauseEl) ovPauseEl.classList.remove('show');
+  setHud(false);
+  match.paused = true;
+  app.screen = 'menu';
+  menuT = 0;
+  showScreen('menu');
+  if (typeof close === 'function') close(ovIntro);
+}
+
+function renderMenu() {
+  const h = teamById(APP.home), a = teamById(APP.away);
+  const tag = $('apTag'); if (tag) tag.textContent = h.name + ' vs ' + a.name + ' \u00B7 ' + (APP.mode === 'friendly' ? 'FRIENDLY' : 'QUICK MATCH');
+  const set = (id, txt) => { const e = $(id); if (e) e.textContent = txt; };
+  set('apFhBadge', h.short); set('apFhName', h.name); set('apFhMeta', h.country + ' \u00B7 OVR ' + h.ovr);
+  set('apFaBadge', a.short); set('apFaName', a.name); set('apFaMeta', a.country + ' \u00B7 OVR ' + a.ovr);
+  const hb = $('apFhBadge'), ab = $('apFaBadge');
+  if (hb) hb.style.background = 'linear-gradient(160deg,' + h.crest[0] + ',' + h.crest[1] + ')';
+  if (ab) ab.style.background = 'linear-gradient(160deg,' + a.crest[0] + ',' + a.crest[1] + ')';
+  const note = $('apFeatureNote');
+  if (note) note.textContent = (STADIUMS.find(s => s.id === APP.setup.stadium) || STADIUMS[0]).name + ' \u00B7 ' + Math.round(APP.setup.half / 60) + ' MINUTE HALVES \u00B7 ' + (DIFFICULTY[APP.setup.diff] || DIFF).name;
+  const cont = $('apContinue'), contNote = $('apContinueNote');
+  if (cont && contNote) {
+    const has = !!(APP.lastResult);
+    cont.style.opacity = has ? '1' : '.5';
+    contNote.textContent = has ? ('LAST: ' + APP.lastResult.home + ' ' + APP.lastResult.hs + '-' + APP.lastResult.as + ' ' + APP.lastResult.away) : 'NO MATCH PLAYED YET';
+  }
+}
+
+function renderModes() {
+  const grid = $('apModeGrid'); if (!grid) return;
+  grid.innerHTML = MODES.map(m => {
+    const sel = APP.mode === m.id ? ' style="border-color:#63a6ff;box-shadow:0 0 0 1px rgba(99,166,255,.45) inset"' : '';
+    return '<button class="ap-card' + (m.ready ? '' : ' soon') + '" data-mode="' + m.id + '"' + sel + '>' +
+      (m.ready ? '' : '<span class="tag">SOON</span>') +
+      '<span class="ic">' + m.ic + '</span><b>' + m.name + '</b><p>' + m.desc + '</p></button>';
+  }).join('');
+  grid.querySelectorAll('[data-mode]').forEach(el => el.onclick = () => {
+    const m = MODES.find(x => x.id === el.dataset.mode);
+    uiClick();
+    if (!m.ready) { toast(m.name + ' opens in the next phase'); return; }
+    APP.mode = m.id; saveApp();
+    showScreen('teams');
+  });
+}
+
+function renderTeams() {
+  const grid = $('apTeamGrid'); if (!grid) return;
+  const q = APP.query.trim().toLowerCase();
+  const list = TEAMS.filter(t => {
+    if (APP.filter !== 'all' && t.cat !== APP.filter) return false;
+    if (!q) return true;
+    return t.name.toLowerCase().includes(q) || t.short.toLowerCase().includes(q) || t.country.toLowerCase().includes(q);
+  });
+  grid.innerHTML = list.map(t => {
+    const isH = t.id === APP.home, isA = t.id === APP.away;
+    return '<div class="ap-tcard' + (isH ? ' home' : isA ? ' away' : '') + '" data-team="' + t.id + '">' +
+      (isH ? '<span class="pick h">HOME</span>' : isA ? '<span class="pick a">AWAY</span>' : '') +
+      '<span class="bd" style="background:linear-gradient(160deg,' + t.crest[0] + ',' + t.crest[1] + ');color:' + (t.text || '#fff') + '">' + t.short + '</span>' +
+      '<span class="nm"><b>' + t.name + '</b><span>' + t.country + ' \u00B7 ' + (t.cat === 'nation' ? 'NATION' : 'CLUB') + '</span></span>' +
+      '<span class="ov">' + t.ovr + '</span></div>';
+  }).join('');
+  grid.querySelectorAll('[data-team]').forEach(el => el.onclick = () => {
+    const id = el.dataset.team;
+    uiClick();
+    if (id === APP.home) { toast('Already your home team'); return; }
+    if (id === APP.away) { toast('Already your away team'); return; }
+    // tapping fills whichever slot was chosen last; first tap sets home, second sets away
+    if (!APP._pickSide || APP._pickSide === 'away') APP._pickSide = 'home'; else APP._pickSide = 'away';
+    if (APP._pickSide === 'home') APP.home = id; else APP.away = id;
+    saveApp(); renderTeams();
+  });
+  const cnt = $('apCount'); if (cnt) cnt.textContent = list.length + ' TEAMS';
+  const h = teamById(APP.home), a = teamById(APP.away);
+  const set = (id, txt) => { const e = $(id); if (e) e.textContent = txt; };
+  set('apHomeName', h.name); set('apHomeMeta', h.country + ' \u00B7 OVR ' + h.ovr);
+  set('apAwayName', a.name); set('apAwayMeta', a.country + ' \u00B7 OVR ' + a.ovr);
+  const cmp = $('apCompare');
+  if (cmp) cmp.innerHTML =
+    '<div>ATT<b>' + h.att + ' / ' + a.att + '</b></div>' +
+    '<div>MID<b>' + h.mid + ' / ' + a.mid + '</b></div>' +
+    '<div>DEF<b>' + h.def + ' / ' + a.def + '</b></div>';
+}
+
+function renderSetup() {
+  const rows = $('apSetupRows'); if (!rows) return;
+  const S = APP.setup;
+  const seg = (label, key, opts, cur, fmt) => {
+    const btns = opts.map(o => {
+      const v = typeof o === 'object' ? o.v : o;
+      const txt = typeof o === 'object' ? o.t : (fmt ? fmt(o) : String(o));
+      return '<button data-k="' + key + '" data-v="' + v + '"' + (String(cur) === String(v) ? ' class="sel"' : '') + '>' + txt + '</button>';
+    }).join('');
+    return '<div class="ap-row"><label>' + label + '</label><div class="ap-seg">' + btns + '</div></div>';
+  };
+  rows.innerHTML =
+    seg('STADIUM', 'stadium', STADIUMS.map(s => ({ v: s.id, t: s.name.replace(' STADIUM', '').replace(' ARENA', '').replace(' PARK', '') })), S.stadium) +
+    seg('DIFFICULTY', 'diff', [{ v: 'beginner', t: 'BEGINNER' }, { v: 'amateur', t: 'AMATEUR' }, { v: 'pro', t: 'PRO' }, { v: 'world', t: 'WORLD' }], S.diff) +
+    seg('HALF LENGTH', 'half', [{ v: 120, t: '2 MIN' }, { v: 180, t: '3 MIN' }, { v: 300, t: '5 MIN' }], S.half) +
+    seg('WEATHER', 'weather', [{ v: 'clear', t: 'CLEAR' }, { v: 'rain', t: 'RAIN' }, { v: 'overcast', t: 'CLOUDY' }], S.weather) +
+    seg('TIME', 'time', [{ v: 'day', t: 'DAY' }, { v: 'night', t: 'NIGHT' }], S.time) +
+    seg('EXTRA TIME', 'extraTime', [{ v: true, t: 'ON' }, { v: false, t: 'OFF' }], S.extraTime) +
+    seg('PENALTIES', 'penalties', [{ v: true, t: 'ON' }, { v: false, t: 'OFF' }], S.penalties) +
+    seg('AWAY KIT', 'awayKit', [{ v: 'auto', t: 'AUTO' }, { v: 'home', t: 'HOME' }, { v: 'change', t: 'CHANGE' }], S.awayKit);
+  rows.querySelectorAll('button[data-k]').forEach(b => b.onclick = () => {
+    uiClick();
+    const k = b.dataset.k; let v = b.dataset.v;
+    if (v === 'true') v = true; else if (v === 'false') v = false; else if (/^\d+$/.test(v)) v = +v;
+    APP.setup[k] = v; saveApp(); renderSetup();
+  });
+  const note = $('apSetupNote');
+  if (note) note.textContent = 'Weather and time of day are saved with the match; the pitch lighting follows the time of day.';
+  const comp = $('apSetupComp'); if (comp) comp.textContent = APP.mode === 'friendly' ? 'FRIENDLY' : 'QUICK MATCH';
+}
+
+function renderPreview() {
+  const h = teamById(APP.home), a = teamById(APP.away), S = APP.setup;
+  const set = (id, txt) => { const e = $(id); if (e) e.textContent = txt; };
+  set('apPvHomeBadge', h.short); set('apPvAwayBadge', a.short);
+  const hb = $('apPvHomeBadge'), ab = $('apPvAwayBadge');
+  if (hb) { hb.style.background = 'linear-gradient(160deg,' + h.crest[0] + ',' + h.crest[1] + ')'; hb.style.color = h.text || '#fff'; }
+  if (ab) { ab.style.background = 'linear-gradient(160deg,' + a.crest[0] + ',' + a.crest[1] + ')'; ab.style.color = a.text || '#fff'; }
+  set('apPvHomeName', h.name); set('apPvAwayName', a.name);
+  set('apPvHomeMeta', h.country + ' \u00B7 OVR ' + h.ovr + ' \u00B7 4-3-3');
+  set('apPvAwayMeta', a.country + ' \u00B7 OVR ' + a.ovr + ' \u00B7 4-3-3');
+  set('apPvStadium', (STADIUMS.find(s => s.id === S.stadium) || STADIUMS[0]).name);
+  set('apPvWeather', S.weather.toUpperCase() + ' \u00B7 ' + S.time.toUpperCase());
+  set('apPvHalves', Math.round(S.half / 60) + ' MINUTE HALVES');
+  set('apPvDiff', (DIFFICULTY[S.diff] || DIFF).name.toUpperCase());
+  const kitRow = (el, t, change) => {
+    if (!el) return;
+    const k = change ? t.alt : t;
+    el.innerHTML = '<span class="ap-kit" style="background:' + hexOf(k.shirt) + '"></span>' +
+      '<span class="ap-kit" style="background:' + hexOf(k.shorts) + '"></span>' +
+      '<span class="ap-kit" style="background:' + hexOf(k.sock) + '"></span>';
+  };
+  kitRow($('apPvHomeKit'), h, false);
+  kitRow($('apPvAwayKit'), a, S.awayKit === 'change');
+  const comp = $('apPvComp'); if (comp) comp.textContent = APP.mode === 'friendly' ? 'FRIENDLY' : 'QUICK MATCH';
+}
+
+function startFromApp() {
+  const h = teamById(APP.home), a = teamById(APP.away);
+  SETTINGS.teamHome = h.id; SETTINGS.teamAway = a.id;
+  SETTINGS.half = APP.setup.half;
+  SETTINGS.difficulty = APP.setup.diff;
+  saveSettings();
+  applyDifficulty();
+  applyTeams();
+  applyWeatherLook();
+  saveApp();
+  ovAppEl.classList.remove('show');
+  app.screen = 'match';
+  setHud(true);
+  startMatch();
+}
+
+/* time of day and weather reach the scene: the sky, the fog and the sun */
+function applyWeatherLook() {
+  const night = APP.setup.time === 'night';
+  const rain = APP.setup.weather === 'rain';
+  if (scene.fog) {
+    scene.fog.color.setHex(night ? 0x0b1a33 : 0xbcd6f2);
+    scene.fog.near = night ? 95 : 130; scene.fog.far = night ? 430 : 520;
+  }
+  hemi.intensity = night ? 1.15 : 1.55;
+  hemi.color.setHex(night ? 0xd6e8ff : 0xffffff);
+  sun.intensity = night ? 2.75 : 3.3;
+  sun.color.setHex(rain ? 0xdfe9f5 : (night ? 0xfff6e8 : 0xfff2d8));
+  fill.intensity = rain ? 0.45 : 0.7;
+  if (renderer) renderer.toneMappingExposure = night ? 1.0 : 1.08;
+}
+
+/* navigation */
+document.querySelectorAll('#ovApp [data-go]').forEach(el => {
+  el.onclick = () => {
+    const go = el.dataset.go;
+    uiClick();
+    if (go === 'settings') { app.returnTo = 'app'; ovAppEl.classList.remove('show'); only(ovSetEl); return; }
+    if (go === 'trophies') {
+      $('apSoonTitle').innerHTML = 'TROPHY <span>ROOM</span>';
+      $('apSoonBody').textContent = 'Trophies arrive with the competition engines in the next phase: every cup and league you win will be kept here with the score of the final.';
+      showScreen('soon'); return;
+    }
+    showScreen(go);
+  };
+});
+const apSearch = $('apSearch');
+if (apSearch) apSearch.oninput = () => { APP.query = apSearch.value; renderTeams(); };
+document.querySelectorAll('#scrTeams [data-cat]').forEach(b => b.onclick = () => {
+  uiClick();
+  APP.filter = b.dataset.cat;
+  document.querySelectorAll('#scrTeams [data-cat]').forEach(x => x.classList.toggle('sel', x === b));
+  renderTeams();
+});
+const apSwap = $('apSwap');
+if (apSwap) apSwap.onclick = () => { uiClick(); const h = APP.home; APP.home = APP.away; APP.away = h; saveApp(); renderTeams(); };
+const apQuick = $('apQuick');
+if (apQuick) apQuick.onclick = () => { uiClick(); APP.mode = 'quick'; saveApp(); showScreen('preview'); };
+const apCont = $('apContinue');
+if (apCont) apCont.onclick = () => { uiClick(); if (!APP.lastResult) { toast('Nothing to continue yet'); return; } showScreen('preview'); };
+const apKit = $('apChangeKit');
+if (apKit) apKit.onclick = () => {
+  uiClick();
+  APP.setup.awayKit = APP.setup.awayKit === 'change' ? 'home' : 'change';
+  saveApp(); renderPreview(); toast(APP.setup.awayKit === 'change' ? 'Away side in their change kit' : 'Away side in their home kit');
+};
+const apStart = $('apStart');
+if (apStart) apStart.onclick = () => { uiClick(); startFromApp(); };
+
+/* the pause menu and the full time card lead back to the shell */
+const _goMenuPrev = goMenu;
+goMenu = function () { openApp(); };
+/* the pause and full-time buttons captured the old function before it was replaced,
+   so rebind them to the shell or they would still paint the legacy menu over the match */
+document.getElementById('btnPauseMenu').onclick = () => goMenu();
+document.getElementById('btnFullMenu').onclick = () => goMenu();
+if (window.__fb) window.__fb.goMenu = () => goMenu();
+const _bootApp = true;
+openApp();
+
+/* the shortcut cards under the menu are honestly marked as not built yet */
+document.querySelectorAll('#scrMenu [data-soon]').forEach(el => {
+  el.onclick = () => { uiClick(); toast(el.dataset.soon + ' opens in the next phase'); };
+});
+
+/* remember the last result so CONTINUE has something to show */
+let _lastSeenPhase = '';
+setInterval(() => {
+  try {
+    if (match.phase === 'fulltime' && _lastSeenPhase !== 'fulltime') {
+      APP.lastResult = { home: teamName(1), away: teamName(-1), hs: match.scoreHome, as: match.scoreAway };
+      saveApp();
+    }
+    _lastSeenPhase = match.phase;
+  } catch (e) {}
+}, 400);

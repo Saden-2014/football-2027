@@ -614,6 +614,324 @@ document.addEventListener('pointerdown', function (e) {
   if (el && el.id) window.__tapQueue.push(el.id);
 }, true);
 </script>
+
+<style id="appcss">
+/* ================= app shell: menu, modes, teams, setup, preview ================= */
+#ovApp{position:fixed;inset:0;z-index:60;display:none;
+  background:
+    radial-gradient(1200px 620px at 78% -12%, rgba(45,120,255,.34), transparent 62%),
+    radial-gradient(900px 520px at 6% 108%, rgba(24,80,190,.30), transparent 66%),
+    linear-gradient(155deg,rgba(5,11,24,.93) 0%,rgba(7,18,39,.88) 46%,rgba(4,16,31,.95) 100%);
+  color:#eaf2ff;font-family:inherit}
+#ovApp.show{display:grid;grid-template-columns:62px 1fr;place-items:stretch;padding:0}
+#ovApp *{box-sizing:border-box}
+.ap-rail{display:flex;flex-direction:column;align-items:center;gap:6px;padding:10px 0;
+  background:linear-gradient(180deg,rgba(9,20,40,.92),rgba(6,14,30,.78));
+  border-right:1px solid rgba(90,150,255,.18)}
+.ap-logo{width:34px;height:34px;border-radius:11px;display:grid;place-items:center;font-weight:900;font-size:13px;
+  background:linear-gradient(160deg,#3d8bff,#1140a0);box-shadow:0 6px 16px rgba(30,110,255,.45);margin-bottom:4px;letter-spacing:.5px}
+.ap-ri{width:40px;height:40px;border-radius:12px;border:1px solid rgba(110,165,255,.16);background:rgba(18,34,64,.6);
+  color:#a9c6f5;font-size:16px;display:grid;place-items:center;cursor:pointer;transition:.14s}
+.ap-ri:hover{border-color:rgba(120,180,255,.5);color:#fff;background:rgba(28,58,110,.8)}
+.ap-ri.sel{background:linear-gradient(160deg,#2f7bff,#12439f);color:#fff;border-color:rgba(140,195,255,.6);
+  box-shadow:0 8px 20px rgba(30,110,255,.35)}
+.ap-main{position:relative;overflow:hidden;width:100%;height:100%;min-width:0;min-height:0}
+.ap-scr{position:absolute;inset:0;display:none;flex-direction:column;padding:16px 20px 14px;gap:10px;overflow:auto}
+.ap-scr.show{display:flex}
+.ap-scr::-webkit-scrollbar{width:6px}
+.ap-scr::-webkit-scrollbar-thumb{background:rgba(110,165,255,.35);border-radius:4px}
+
+/* --- menu --- */
+.ap-menu{display:grid;grid-template-columns:1fr 320px;gap:18px;align-items:center;height:100%}
+.ap-brand .k{font-size:9px;letter-spacing:3.4px;color:#7fb0f0;font-weight:800;margin-bottom:2px}
+.ap-brand h1{margin:0;font-size:44px;line-height:.88;letter-spacing:-1px;font-weight:900;font-style:italic}
+.ap-brand h1 span{background:linear-gradient(92deg,#63a6ff,#cfe4ff);-webkit-background-clip:text;background-clip:text;color:transparent}
+.ap-tag{margin-top:6px;font-size:10px;letter-spacing:1.6px;color:#93b6e6;font-weight:700}
+.ap-actions{display:flex;flex-direction:column;gap:6px;max-width:330px}
+.ap-btn{display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%;
+  padding:9px 13px;border-radius:11px;border:1px solid rgba(120,175,255,.2);
+  background:linear-gradient(100deg,rgba(22,44,82,.9),rgba(13,26,50,.75));color:#dce9ff;
+  font-size:11.5px;font-weight:800;letter-spacing:1.2px;cursor:pointer;transition:.14s}
+.ap-btn small{font-size:8.5px;letter-spacing:1px;color:#8fb4e8;font-weight:700}
+.ap-btn:hover{border-color:rgba(130,185,255,.55);background:linear-gradient(100deg,rgba(32,62,112,.95),rgba(18,34,64,.85));transform:translateX(2px)}
+.ap-btn.play{padding:12px 15px;font-size:15px;letter-spacing:2px;color:#08121f;
+  background:linear-gradient(100deg,#ffd24a,#ffab1f);border:none;box-shadow:0 10px 24px rgba(255,168,32,.3)}
+.ap-btn.play small{color:#5a3c00;font-size:9px}
+.ap-btn.play:hover{transform:translateX(3px);box-shadow:0 12px 28px rgba(255,168,32,.42)}
+.ap-btn.ghost{background:rgba(12,24,46,.5)}
+.ap-feature{position:relative;border-radius:16px;padding:12px;border:1px solid rgba(120,175,255,.2);
+  background:linear-gradient(160deg,rgba(20,44,86,.85),rgba(8,18,38,.9));display:flex;flex-direction:column;gap:8px;min-height:0}
+.ap-feature .fl{font-size:8.5px;letter-spacing:2px;color:#84aee2;font-weight:800}
+.ap-vs{display:flex;align-items:center;justify-content:space-between;gap:6px}
+.ap-side{display:flex;flex-direction:column;align-items:center;gap:5px;flex:1;min-width:0}
+.ap-badge{width:42px;height:46px;border-radius:9px 9px 13px 13px;display:grid;place-items:center;
+  font-size:12px;font-weight:900;letter-spacing:.5px;box-shadow:0 6px 14px rgba(0,0,0,.45);border:1px solid rgba(255,255,255,.22)}
+.ap-side b{font-size:10.5px;letter-spacing:.6px;text-align:center;line-height:1.1;max-width:96px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ap-side i{font-size:8px;color:#8fb4e8;font-style:normal;letter-spacing:.6px}
+.ap-vsmid{font-size:11px;font-weight:900;color:#7fb0f0;letter-spacing:1px}
+
+/* --- modes --- */
+.ap-head{display:flex;align-items:center;gap:10px;flex:none}
+.ap-head h2{margin:0;font-size:17px;letter-spacing:1.6px;font-weight:900;font-style:italic}
+.ap-head h2 span{color:#63a6ff}
+.ap-head .sub{font-size:9px;letter-spacing:1.4px;color:#84aee2;font-weight:700}
+.ap-back{margin-left:auto;padding:6px 11px;border-radius:9px;border:1px solid rgba(120,175,255,.24);
+  background:rgba(14,28,54,.7);color:#bcd4f5;font-size:9.5px;font-weight:800;letter-spacing:1.2px;cursor:pointer}
+.ap-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}
+.ap-card{position:relative;border-radius:12px;padding:10px;border:1px solid rgba(120,175,255,.18);
+  background:linear-gradient(165deg,rgba(22,46,88,.9),rgba(10,22,44,.9));cursor:pointer;transition:.14s;
+  display:flex;flex-direction:column;gap:4px;min-height:74px}
+.ap-card:hover{border-color:rgba(130,185,255,.6);transform:translateY(-2px);box-shadow:0 10px 22px rgba(10,40,90,.5)}
+.ap-card b{font-size:11.5px;letter-spacing:.9px}
+.ap-card p{margin:0;font-size:8.6px;line-height:1.35;color:#93b6e6}
+.ap-card .ic{font-size:15px;line-height:1}
+.ap-card.soon{opacity:.55;cursor:not-allowed}
+.ap-card .tag{position:absolute;top:7px;right:7px;font-size:7.5px;letter-spacing:1px;font-weight:900;
+  color:#0a1626;background:linear-gradient(100deg,#ffd24a,#ffb01f);padding:2px 5px;border-radius:5px}
+
+/* --- team select --- */
+.ap-tools{display:flex;gap:6px;align-items:center;flex:none;flex-wrap:wrap}
+.ap-search{flex:1;min-width:120px;padding:7px 11px;border-radius:9px;border:1px solid rgba(120,175,255,.24);
+  background:rgba(10,22,44,.8);color:#eaf2ff;font-size:10.5px;font-family:inherit;outline:none}
+.ap-search::placeholder{color:#6f93c4}
+.ap-chip{padding:5px 9px;border-radius:8px;border:1px solid rgba(120,175,255,.2);background:rgba(14,28,54,.7);
+  color:#a9c6f5;font-size:9px;font-weight:800;letter-spacing:.9px;cursor:pointer}
+.ap-chip.sel{background:linear-gradient(160deg,#2f7bff,#12439f);color:#fff;border-color:rgba(140,195,255,.55)}
+.ap-teamwrap{display:grid;grid-template-columns:1fr 208px;gap:10px;min-height:0;flex:1}
+.ap-tgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(104px,1fr));gap:7px;overflow:auto;padding-right:2px;align-content:start}
+.ap-tcard{border-radius:10px;padding:7px;border:1px solid rgba(120,175,255,.16);background:linear-gradient(165deg,rgba(20,42,80,.85),rgba(9,20,40,.9));
+  cursor:pointer;display:flex;gap:7px;align-items:center;transition:.12s;position:relative}
+.ap-tcard:hover{border-color:rgba(130,185,255,.55)}
+.ap-tcard.home{border-color:#ffd24a;box-shadow:0 0 0 1px rgba(255,210,74,.5) inset}
+.ap-tcard.away{border-color:#63a6ff;box-shadow:0 0 0 1px rgba(99,166,255,.5) inset}
+.ap-tcard .bd{width:26px;height:29px;border-radius:6px 6px 9px 9px;display:grid;place-items:center;font-size:8px;font-weight:900;flex:none;
+  border:1px solid rgba(255,255,255,.2);box-shadow:0 3px 8px rgba(0,0,0,.4)}
+.ap-tcard .nm{min-width:0;flex:1}
+.ap-tcard .nm b{display:block;font-size:9.4px;letter-spacing:.3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ap-tcard .nm span{font-size:7.8px;color:#8fb4e8;letter-spacing:.6px}
+.ap-tcard .ov{font-size:10px;font-weight:900;color:#ffd24a}
+.ap-tcard .pick{position:absolute;top:-5px;left:-5px;font-size:7px;font-weight:900;letter-spacing:.6px;padding:1px 4px;border-radius:4px;color:#08121f}
+.ap-tcard .pick.h{background:#ffd24a}
+.ap-tcard .pick.a{background:#63a6ff}
+.ap-side-panel{border-radius:12px;border:1px solid rgba(120,175,255,.2);background:linear-gradient(165deg,rgba(18,40,78,.9),rgba(8,18,38,.92));
+  padding:10px;display:flex;flex-direction:column;gap:8px;min-height:0}
+.ap-pickrow{display:flex;align-items:center;gap:8px;padding:7px;border-radius:9px;background:rgba(8,18,38,.7);border:1px solid rgba(120,175,255,.12)}
+.ap-pickrow .lab{font-size:7.5px;letter-spacing:1.4px;color:#84aee2;font-weight:900}
+.ap-pickrow b{font-size:10.5px;letter-spacing:.4px;display:block;line-height:1.15}
+.ap-pickrow span{font-size:8px;color:#8fb4e8}
+.ap-stats{display:grid;grid-template-columns:repeat(3,1fr);gap:4px;font-size:8px;color:#9dbdea;text-align:center}
+.ap-stats div{background:rgba(10,24,48,.7);border-radius:7px;padding:4px 2px;border:1px solid rgba(120,175,255,.12)}
+.ap-stats b{display:block;font-size:11px;color:#fff}
+
+/* --- setup / preview --- */
+.ap-rows{display:grid;grid-template-columns:1fr 1fr;gap:6px 14px;align-content:start;flex:1;min-height:0;overflow:auto}
+.ap-row{display:flex;align-items:center;gap:8px}
+.ap-row label{font-size:9px;letter-spacing:1.3px;color:#84aee2;font-weight:900;min-width:74px}
+.ap-seg{display:flex;gap:3px;flex-wrap:wrap}
+.ap-seg button{padding:5px 8px;border-radius:7px;border:1px solid rgba(120,175,255,.18);background:rgba(12,26,50,.75);
+  color:#a9c6f5;font-size:9px;font-weight:800;letter-spacing:.7px;cursor:pointer;font-family:inherit}
+.ap-seg button.sel{background:linear-gradient(160deg,#2f7bff,#12439f);color:#fff;border-color:rgba(140,195,255,.55)}
+.ap-foot{display:flex;gap:8px;align-items:center;flex:none}
+.ap-foot .grow{flex:1}
+.ap-go{padding:9px 20px;border-radius:10px;border:none;background:linear-gradient(100deg,#ffd24a,#ffab1f);color:#08121f;
+  font-size:11.5px;font-weight:900;letter-spacing:1.6px;cursor:pointer;box-shadow:0 8px 20px rgba(255,168,32,.28)}
+.ap-go:hover{filter:brightness(1.06)}
+.ap-preview{display:grid;grid-template-columns:1fr 150px 1fr;gap:10px;align-items:center;flex:1;min-height:0}
+.ap-pvside{display:flex;flex-direction:column;align-items:center;gap:6px;text-align:center}
+.ap-pvside .bd{width:64px;height:70px;border-radius:12px 12px 18px 18px;display:grid;place-items:center;font-size:16px;font-weight:900;
+  border:1px solid rgba(255,255,255,.24);box-shadow:0 10px 24px rgba(0,0,0,.5)}
+.ap-pvside h3{margin:0;font-size:15px;letter-spacing:.6px;font-weight:900}
+.ap-pvside small{font-size:8.5px;letter-spacing:1.2px;color:#8fb4e8}
+.ap-pvmeta{display:flex;flex-direction:column;align-items:center;gap:3px;font-size:8.5px;color:#9dbdea;letter-spacing:.8px}
+.ap-pvmeta .big{font-size:22px;font-weight:900;color:#63a6ff;font-style:italic;letter-spacing:1px}
+.ap-kitrow{display:flex;gap:5px}
+.ap-kit{width:22px;height:24px;border-radius:4px 4px 6px 6px;border:1px solid rgba(255,255,255,.2)}
+.ap-strip{display:flex;gap:6px;margin-top:auto;flex:none}
+.ap-strip .ap-card{flex:1;flex-direction:row;align-items:center;gap:7px;min-height:0;padding:7px 9px}
+.ap-strip .ap-card b{font-size:9.5px;letter-spacing:.6px}
+.ap-strip .ap-card p{font-size:7.8px;margin:0}
+.ap-toast{position:absolute;left:50%;bottom:14px;transform:translateX(-50%) translateY(14px);opacity:0;pointer-events:none;
+  background:rgba(8,20,40,.94);border:1px solid rgba(120,175,255,.35);color:#dbe9ff;font-size:10px;font-weight:700;letter-spacing:.8px;
+  padding:7px 14px;border-radius:9px;transition:.2s;z-index:5}
+.ap-toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
+.ap-note{font-size:8.6px;color:#8fb4e8;letter-spacing:.5px;flex:1 1 auto;min-width:0}
+.ap-foot .ap-btn{width:auto;flex:0 0 auto}
+.ap-foot .ap-go{flex:0 0 auto}
+
+@media (max-width: 720px){
+  .ap-grid{grid-template-columns:repeat(2,1fr)}
+  .ap-teamwrap{grid-template-columns:1fr}
+  .ap-side-panel{flex-direction:row;flex-wrap:wrap}
+  .ap-menu{grid-template-columns:1fr}
+  .ap-feature{display:none}
+}
+@media (max-height: 430px) and (orientation: landscape){
+  #ovApp.show{grid-template-columns:50px 1fr;place-items:stretch}
+  .ap-rail{gap:4px;padding:6px 0}
+  .ap-logo{width:28px;height:28px;font-size:11px}
+  .ap-ri{width:34px;height:34px;font-size:13px;border-radius:9px}
+  .ap-scr{padding:9px 12px 8px;gap:6px}
+  .ap-brand h1{font-size:29px}
+  .ap-brand .k{font-size:7px;letter-spacing:2px}
+  .ap-tag{font-size:8px;margin-top:3px}
+  .ap-menu{grid-template-columns:1fr 250px;gap:10px}
+  .ap-actions{gap:4px;max-width:none}
+  .ap-btn{padding:6px 10px;font-size:9.5px;letter-spacing:.8px;border-radius:8px}
+  .ap-btn small{font-size:7px}
+  .ap-btn.play{padding:8px 11px;font-size:12px;letter-spacing:1.4px}
+  .ap-feature{padding:8px;gap:5px;border-radius:12px}
+  .ap-badge{width:32px;height:35px;font-size:10px}
+  .ap-side b{font-size:9px;max-width:80px}
+  .ap-head h2{font-size:13px;letter-spacing:1.1px}
+  .ap-head .sub{display:none}
+  .ap-grid{grid-template-columns:repeat(4,1fr);gap:5px}
+  .ap-card{padding:7px;min-height:0;gap:2px;border-radius:9px}
+  .ap-card b{font-size:9.5px}
+  .ap-card p{font-size:7.4px;line-height:1.25}
+  .ap-card .ic{font-size:12px}
+  .ap-tgrid{grid-template-columns:repeat(auto-fill,minmax(112px,1fr));gap:5px}
+  .ap-tcard{padding:5px;gap:5px}
+  .ap-tcard .bd{width:22px;height:25px;font-size:7px}
+  .ap-tcard .nm b{font-size:8.6px}
+  .ap-tcard .ov{font-size:9px}
+  .ap-teamwrap{grid-template-columns:1fr 176px;gap:7px}
+  .ap-side-panel{padding:7px;gap:5px}
+  .ap-row label{font-size:8px;min-width:62px}
+  .ap-seg button{padding:4px 6px;font-size:8px}
+  .ap-go{padding:7px 14px;font-size:10px}
+  .ap-pvside .bd{width:46px;height:50px;font-size:12px}
+  .ap-pvside h3{font-size:12px}
+  .ap-pvmeta .big{font-size:17px}
+}
+</style>
+
+<!-- ================= app shell: main menu, modes, teams, setup, preview ================= -->
+<div class="overlay" id="ovApp">
+  <aside class="ap-rail">
+    <div class="ap-logo">27</div>
+    <button class="ap-ri sel" data-go="menu" title="Main menu">&#8962;</button>
+    <button class="ap-ri" data-go="modes" title="Game modes">&#9678;</button>
+    <button class="ap-ri" data-go="teams" title="Teams">&#9638;</button>
+    <button class="ap-ri" data-go="settings" title="Settings">&#9881;</button>
+    <button class="ap-ri" data-go="trophies" title="Trophy room">&#127942;</button>
+  </aside>
+  <main class="ap-main">
+
+    <section class="ap-scr show" id="scrMenu">
+      <div class="ap-menu">
+        <div class="ap-brand">
+          <div class="k">NEXT GENERATION FOOTBALL EXPERIENCE</div>
+          <h1>FOOTBALL<br><span>2027</span></h1>
+          <div class="ap-tag" id="apTag">ALEXANDRIA vs NILE UTD · QUICK MATCH</div>
+          <div class="ap-actions" style="margin-top:10px">
+            <button class="ap-btn play" data-go="modes"><span>PLAY</span><small>CHOOSE A MODE</small></button>
+            <button class="ap-btn" id="apContinue"><span>CONTINUE</span><small id="apContinueNote">NO SAVE YET</small></button>
+            <button class="ap-btn" data-go="teams"><span>TEAM SELECT</span><small>20 CLUBS &amp; NATIONS</small></button>
+            <button class="ap-btn" id="apQuick"><span>QUICK MATCH</span><small>STRAIGHT TO KICK OFF</small></button>
+          </div>
+        </div>
+        <div class="ap-feature">
+          <div class="fl">MATCH PREVIEW</div>
+          <div class="ap-vs">
+            <div class="ap-side"><div class="ap-badge" id="apFhBadge">ALX</div><b id="apFhName">ALEXANDRIA</b><i id="apFhMeta">EGY · OVR 84</i></div>
+            <div class="ap-vsmid">VS</div>
+            <div class="ap-side"><div class="ap-badge" id="apFaBadge">NIL</div><b id="apFaName">NILE UTD</b><i id="apFaMeta">EGY · OVR 82</i></div>
+          </div>
+          <div class="ap-note" id="apFeatureNote">Quick match · 3 minute halves · Pro</div>
+          <button class="ap-btn" data-go="preview" style="margin-top:auto"><span>MATCH PREVIEW</span><small>SETTINGS &amp; START</small></button>
+        </div>
+      </div>
+      <div class="ap-strip">
+        <button class="ap-card soon" data-soon="TOURNAMENTS"><span class="ic">&#127942;</span><b>TOURNAMENTS</b><p>Cups and group stages</p></button>
+        <button class="ap-card soon" data-soon="LEAGUES"><span class="ic">&#128202;</span><b>LEAGUES</b><p>Season table and fixtures</p></button>
+        <button class="ap-card soon" data-soon="TEAM MANAGEMENT"><span class="ic">&#128101;</span><b>TEAM MANAGEMENT</b><p>Formation, captain, subs</p></button>
+        <button class="ap-card soon" data-soon="STATISTICS"><span class="ic">&#128200;</span><b>STATISTICS</b><p>Goals, assists, records</p></button>
+      </div>
+    </section>
+
+    <section class="ap-scr" id="scrModes">
+      <div class="ap-head"><h2>GAME <span>MODES</span></h2><div class="sub">PICK HOW YOU PLAY</div>
+        <button class="ap-back" data-go="menu">BACK</button></div>
+      <div class="ap-grid" id="apModeGrid"></div>
+      <div class="ap-note" id="apModeNote">Tournaments, cups and the league open in the next phase; quick match and friendly use the full match engine now.</div>
+    </section>
+
+    <section class="ap-scr" id="scrTeams">
+      <div class="ap-head"><h2>TEAM <span>SELECT</span></h2><div class="sub">HOME AND AWAY</div>
+        <button class="ap-back" data-go="menu">BACK</button></div>
+      <div class="ap-tools">
+        <input class="ap-search" id="apSearch" placeholder="Search a club or a nation">
+        <button class="ap-chip sel" data-cat="all">ALL</button>
+        <button class="ap-chip" data-cat="club">CLUBS</button>
+        <button class="ap-chip" data-cat="nation">NATIONS</button>
+        <span class="ap-note" id="apCount"></span>
+      </div>
+      <div class="ap-teamwrap">
+        <div class="ap-tgrid" id="apTeamGrid"></div>
+        <div class="ap-side-panel">
+          <div class="ap-pickrow"><div><div class="lab">HOME</div><b id="apHomeName">ALEXANDRIA</b><span id="apHomeMeta">EGY · OVR 84</span></div></div>
+          <div class="ap-pickrow"><div><div class="lab">AWAY</div><b id="apAwayName">NILE UTD</b><span id="apAwayMeta">EGY · OVR 82</span></div></div>
+          <div class="ap-stats" id="apCompare"></div>
+          <div class="ap-foot" style="margin-top:auto">
+            <button class="ap-btn ghost" id="apSwap" style="flex:1"><span>SWAP</span></button>
+            <button class="ap-go" data-go="setup">NEXT</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="ap-scr" id="scrSetup">
+      <div class="ap-head"><h2>MATCH <span>SETUP</span></h2><div class="sub" id="apSetupComp">QUICK MATCH</div>
+        <button class="ap-back" data-go="teams">BACK</button></div>
+      <div class="ap-rows" id="apSetupRows"></div>
+      <div class="ap-foot"><span class="ap-note grow" id="apSetupNote"></span>
+        <button class="ap-btn ghost" data-go="teams">TEAMS</button>
+        <button class="ap-go" data-go="preview">MATCH PREVIEW</button></div>
+    </section>
+
+    <section class="ap-scr" id="scrPreview">
+      <div class="ap-head"><h2>MATCH <span>PREVIEW</span></h2><div class="sub" id="apPvComp">QUICK MATCH</div>
+        <button class="ap-back" data-go="setup">SETTINGS</button></div>
+      <div class="ap-preview">
+        <div class="ap-pvside">
+          <div class="bd" id="apPvHomeBadge">ALX</div>
+          <h3 id="apPvHomeName">ALEXANDRIA</h3>
+          <small id="apPvHomeMeta">EGY · OVR 84 · 4-3-3</small>
+          <div class="ap-kitrow" id="apPvHomeKit"></div>
+        </div>
+        <div class="ap-pvmeta">
+          <div class="big">VS</div>
+          <div id="apPvStadium">NIGHT CUP STADIUM</div>
+          <div id="apPvWeather">CLEAR · NIGHT</div>
+          <div id="apPvHalves">3 MINUTE HALVES</div>
+          <div id="apPvDiff">PRO</div>
+        </div>
+        <div class="ap-pvside">
+          <div class="bd" id="apPvAwayBadge">NIL</div>
+          <h3 id="apPvAwayName">NILE UTD</h3>
+          <small id="apPvAwayMeta">EGY · OVR 82 · 4-3-3</small>
+          <div class="ap-kitrow" id="apPvAwayKit"></div>
+        </div>
+      </div>
+      <div class="ap-foot">
+        <button class="ap-btn ghost" data-go="teams" style="max-width:150px"><span>TEAM MANAGEMENT</span></button>
+        <button class="ap-btn ghost" id="apChangeKit" style="max-width:120px"><span>CHANGE KIT</span></button>
+        <button class="ap-btn ghost" data-go="setup" style="max-width:130px"><span>MATCH SETTINGS</span></button>
+        <span class="grow"></span>
+        <button class="ap-go" id="apStart">START MATCH</button>
+      </div>
+    </section>
+
+    <section class="ap-scr" id="scrSoon">
+      <div class="ap-head"><h2 id="apSoonTitle">NEXT <span>PHASE</span></h2>
+        <button class="ap-back" data-go="menu">BACK</button></div>
+      <div class="ap-note" id="apSoonBody" style="font-size:11px;line-height:1.5"></div>
+    </section>
+
+    <div class="ap-toast" id="apToast"></div>
+  </main>
+</div>
+
 <script type="module" src="./game.js"></script>
 </body>
 </html>
