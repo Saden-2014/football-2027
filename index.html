@@ -349,6 +349,14 @@
     .tcrest{width:52px;height:58px;font-size:15px}
   }
   .credits{font-size:10px;line-height:1.5;color:rgba(190,215,255,.6);margin:12px 0 0;letter-spacing:.3px;text-align:center}
+
+  /* aim + power cue while he takes a set piece himself */
+  #aimcue{position:fixed;left:50%;bottom:96px;transform:translateX(-50%);display:none;flex-direction:column;align-items:center;gap:6px;pointer-events:none;z-index:24}
+  #aimcue.show{display:flex}
+  #aimbar{position:relative;width:220px;height:12px;border-radius:7px;background:rgba(6,16,32,.62);border:1px solid rgba(255,255,255,.28);overflow:hidden}
+  #aimfill{position:absolute;left:0;top:0;bottom:0;width:0%;background:linear-gradient(90deg,#3fe08a,#ffd23f,#ff5b4a)}
+  #aimmark{position:absolute;top:-4px;width:3px;height:20px;background:#fff;border-radius:2px;left:50%}
+  #aimtext{color:#dfe9ff;font-size:11px;letter-spacing:.16em;text-shadow:0 2px 8px #000}
 </style>
 </head>
 <body>
@@ -401,6 +409,10 @@
     <div id="modechip">ATTACK</div>
   </div>
   <div id="ctlstrip"></div>
+  <div id="aimcue">
+    <div id="aimbar"><i id="aimfill"></i><b id="aimmark"></b></div>
+    <small id="aimtext">SWIPE UP TO SHOOT</small>
+  </div>
 </div>
 
 <!-- ================= main menu ================= -->

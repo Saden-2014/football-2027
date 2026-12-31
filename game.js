@@ -981,6 +981,7 @@ let pendingOffside = null;   // { player, team, t } set when a pass finds a man 
 
 function resetPositions(kickoffTeam) {
   match.celebrating = false;
+  swipeKick = null; penalty = null; showAimCue(false);
   for (const p of players) {
     const t = p.formationTarget(new THREE.Vector3());
     p.place(t.x, t.z);
@@ -1044,6 +1045,7 @@ function ballTo(target, power, lift, byPlayer) {
   ball.lastKicker = byPlayer;
   ball.cooldown = 0.22;
   ball.vel.set(_v1.x * power, lift, _v1.z * power);
+  ball.bend = 0;
   ball.pos.y = Math.max(ball.pos.y, BALL_R + 0.02);
   if (byPlayer) byPlayer.kickT = 0.34;
   sfx.kick(power);
@@ -1524,6 +1526,11 @@ function updateBallPhysics(dt) {
     }
   } else {
     ball.vel.y -= GRAVITY * dt;
+    if (ball.bend) {
+      // a curled strike keeps bending until it loses its spin
+      ball.vel.z += ball.bend * dt;
+      ball.bend *= Math.max(0, 1 - dt * 0.8);
+    }
     ball.pos.addScaledVector(ball.vel, dt);
     if (ball.pos.y < BALL_R) {
       ball.pos.y = BALL_R;
@@ -1709,6 +1716,11 @@ function runRestart(dt) {
     ball.cooldown = 1.4;
     return;
   }
+  if (r.type === 'corner' && taker === controlled) {
+    ball.cooldown = 0.6;
+    armSwipeKick('corner', taker, 'SWIPE TO WHIP IT IN');
+    return;
+  }
   // a throw is lofted into the nearest teammate, a corner is whipped into the box
   const mate = nearestTeammate(taker);
   if (r.type === 'throw') {
@@ -1751,7 +1763,85 @@ function placeWall(defTeam, at) {
   });
 }
 
-let penalty = null;   // { p, t }
+let penalty = null;   // { p, t, armed }
+
+/* ---------------------------------------------------------
+   taking a set piece himself: aim and power by swipe
+   --------------------------------------------------------- */
+let swipeKick = null;      // { kind, p, armed, auto }
+let kAim = 0;              // keyboard aim, -1 .. 1
+let sw = null;
+
+function showAimCue(on, text) {
+  const el = document.getElementById('aimcue');
+  if (!el) return;
+  el.classList.toggle('show', !!on);
+  const t = document.getElementById('aimtext');
+  if (t && text) t.textContent = text;
+}
+function setAimCue(power, aim) {
+  const f = document.getElementById('aimfill'), m = document.getElementById('aimmark');
+  if (f) f.style.width = Math.round(Math.min(1, Math.max(0, power)) * 100) + '%';
+  if (m) m.style.left = (50 + Math.max(-1, Math.min(1, aim)) * 46) + '%';
+}
+
+function armSwipeKick(kind, p, text) {
+  swipeKick = { kind: kind, p: p, armed: true, auto: 18 };
+  kAim = 0;
+  showAimCue(true, (touchOn() ? (text || 'SWIPE UP TO SHOOT') : 'A / D AIM    K STRIKE'));
+  setAimCue(0.4, 0);
+}
+
+function strikeSetPiece(aim, power, bend) {
+  const k = swipeKick;
+  if (!k || !k.p) return;
+  const p = k.p;
+  const goalX = side(p.team) * HL;
+  let target, lift;
+  if (k.kind === 'corner') {
+    target = _v2.set(goalX * 0.62, 0.5, aim * 15);
+    lift = 4.6 + power * 1.6;
+  } else {
+    target = _v2.set(goalX, 0.6, aim * (GOAL_W / 2 - 0.45));
+    lift = 1.4 + power * 1.5;
+  }
+  const dist = ball.pos.distanceTo(target);
+  const pw = THREE.MathUtils.clamp(17 + dist * 0.42, 19, 33) * power;
+  ballTo(target, pw, lift, p);
+  ball.bend = bend * (k.kind === 'corner' ? 6 : 10);
+  if (p.team === 1) match.stats.shotsH++; else match.stats.shotsA++;
+  if (k.kind === 'penalty') penalty = null;
+  swipeKick = null;
+  showAimCue(false);
+  showHint(k.kind === 'penalty' ? 'Penalty taken' : 'Ball played', 900);
+}
+
+/* the swipe itself: up to strike, sideways to place it, curved to bend it */
+(function bindSwipe() {
+  const cv = renderer.domElement;
+  cv.addEventListener('pointerdown', (e) => {
+    if (!swipeKick || !swipeKick.armed) return;
+    sw = { x0: e.clientX, y0: e.clientY, mx: e.clientX, n: 1 };
+  });
+  cv.addEventListener('pointermove', (e) => {
+    if (!sw) return;
+    sw.mx += e.clientX; sw.n++;
+    const dy = e.clientY - sw.y0, dx = e.clientX - sw.x0;
+    setAimCue((Math.abs(dy) - 30) / 200, dx / 150);
+  });
+  cv.addEventListener('pointerup', (e) => {
+    if (!sw || !swipeKick) { sw = null; return; }
+    const x0 = sw.x0, y0 = sw.y0, midX = sw.mx / Math.max(1, sw.n);
+    sw = null;
+    const dx = e.clientX - x0, dy = e.clientY - y0;
+    if (dy > -30) { setAimCue(0.4, 0); return; }        // it has to be an upward swipe
+    const power = THREE.MathUtils.clamp((Math.abs(dy) - 30) / 200, 0.25, 1.3);
+    const aim = THREE.MathUtils.clamp(dx / 150, -1, 1);
+    const bend = THREE.MathUtils.clamp((midX - (x0 + dx / 2)) / 80, -1, 1);
+    strikeSetPiece(aim, power, bend);
+  });
+  cv.addEventListener('pointercancel', () => { sw = null; });
+})();
 
 function awardPenalty(team, goalX) {
   const spotX = goalX - Math.sign(goalX) * 11;
@@ -2514,6 +2604,11 @@ pitchEl.addEventListener('pointerup', (e) => {
 
 window.addEventListener('keydown', (e) => {
   const k = e.key.toLowerCase();
+  if (swipeKick && swipeKick.armed) {
+    if (k === 'a' || k === 'arrowleft') { kAim = Math.max(-1, kAim - 0.2); setAimCue(0.8, kAim); e.preventDefault(); return; }
+    if (k === 'd' || k === 'arrowright') { kAim = Math.min(1, kAim + 0.2); setAimCue(0.8, kAim); e.preventDefault(); return; }
+    if (k === 'k' || k === ' ') { strikeSetPiece(kAim, 1.0, 0); e.preventDefault(); return; }
+  }
   if (['w', 'a', 's', 'd', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright', ' '].includes(k)) e.preventDefault();
   const wasDown = keys[k];
   keys[k] = true;
@@ -2695,6 +2790,7 @@ function updateMatch(dt) {
           giveBall(taker);
           match.lastTouchTeam = taker.team;
           showHint('Free kick ' + teamName(taker.team), 1000);
+          if (taker === controlled) armSwipeKick('free', taker, 'SWIPE UP TO SHOOT');
         }
         ball.cooldown = 0.3;
         freeKick = null;
@@ -2703,10 +2799,19 @@ function updateMatch(dt) {
     runRestart(dt);
     if (penalty) {
       penalty.t -= dt;
-      if (penalty.t <= 0) {
-        const shooter = penalty.p;
-        penalty = null;
-        if (ball.owner === shooter) { ball.cooldown = 0; shoot(shooter, 1.05); }
+      if (penalty.t <= 0 && !penalty.armed) {
+        penalty.armed = true;
+        ball.cooldown = 0;
+        armSwipeKick('penalty', penalty.p, 'SWIPE UP TO SHOOT');
+      }
+    }
+    /* if he never swipes, the taker eventually takes it himself */
+    if (swipeKick && swipeKick.armed) {
+      swipeKick.auto -= dt;
+      if (swipeKick.auto <= 0) {
+        const k = swipeKick;
+        if (k.kind === 'penalty') { penalty = null; swipeKick = null; showAimCue(false); shoot(k.p, 1.05); }
+        else strikeSetPiece(0, 0.9, 0);
       }
     }
     if (charge.on) {
@@ -3247,6 +3352,7 @@ window.__fb = {
   get diff() { return DIFF; },
   startMatch, startIntro, goMenu,
   pass, shoot, clearBall, giveBall, doTackle, hardTackle, switchPlayer, updateMode,
+  awardPenalty, beginRestart, armSwipeKick, strikeSetPiece, get swipeKick() { return swipeKick; },
   bookPlayer, sendOff, beginRestart, isOffside, placeWall, statsHtml,
   get pendingOffside() { return pendingOffside; }, rainbowFlick, doTackle, hardTackle, get perf() { return perf; },
   get restart() { return restart; },
