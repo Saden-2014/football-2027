@@ -28,7 +28,10 @@ import androidx.core.view.WindowInsetsControllerCompat
  *
  * The game lives on one address. When the build changes, that constant is the only line to touch.
  *
- * v2: the WebView now presents itself as desktop Chrome, draws on a hardware layer, and never
+ * v3: the game is now served from GitHub Pages by the project itself, so nothing has to
+ * get through a third-party play page. Same failure screen, same retry, same browser fallback.
+ *
+ * v2: the WebView presents itself as desktop Chrome, draws on a hardware layer, and never
  * leaves a white void on screen — if the page or its renderer fails, the app says so and offers
  * a retry instead of showing a blank white page.
  */
@@ -205,6 +208,6 @@ class MainActivity : Activity() {
 
     companion object {
         /** The one thing that changes when he publishes a new build of the game. */
-        const val GAME_URL = "https://rosebud.ai/play/football-2027-77"
+        const val GAME_URL = "https://saden-2014.github.io/football-2027/"
     }
 }
