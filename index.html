@@ -390,16 +390,18 @@
 .cp-head{display:flex;align-items:center;justify-content:space-between;gap:8px;flex:none}
 .cp-h{font-size:15px;font-weight:800;letter-spacing:1.4px;font-style:italic;margin:0}
 .cp-sub{font-size:8.5px;color:#8fb6e8;letter-spacing:.7px;margin-top:2px}
-.cp-body{flex:1;min-height:0;overflow:auto;display:flex;gap:8px}
+.cp-body{flex:1;min-height:0;overflow:hidden;display:flex;gap:8px}
 .cp-foot{display:flex;gap:8px;flex:none;align-items:stretch}
 .cp-btn{background:linear-gradient(180deg,#2f74ff,#1b4fbf);border:0;color:#fff;border-radius:10px;padding:8px 14px;font-weight:800;font-size:10px;letter-spacing:.8px;cursor:pointer;font-family:inherit}
 .cp-btn.g{background:rgba(255,255,255,.08);border:1px solid rgba(140,190,255,.35)}
 .cp-btn.y{background:linear-gradient(180deg,#ffd24a,#e0a400);color:#20180a}
-.cp-tbl{width:100%;border-collapse:collapse;font-size:9px}
-.cp-tbl th{color:#7fa6d8;font-weight:700;text-align:left;padding:2px 4px;font-size:8px;letter-spacing:.5px}
-.cp-tbl td{padding:2px 4px;border-top:1px solid rgba(120,180,255,.12);color:#dbe9ff}
+.cp-tbl{width:100%;border-collapse:collapse;font-size:8.4px;table-layout:fixed}
+.cp-tbl th:nth-child(1),.cp-tbl td:nth-child(1){width:8%}
+.cp-tbl th:nth-child(2),.cp-tbl td:nth-child(2){width:24%}
+.cp-tbl th{color:#7fa6d8;font-weight:700;text-align:left;padding:2px 2px;font-size:7.6px;letter-spacing:.2px;white-space:nowrap;overflow:hidden}
+.cp-tbl td{padding:2px 2px;border-top:1px solid rgba(120,180,255,.12);color:#dbe9ff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .cp-tbl tr.me td{background:rgba(47,116,255,.22);color:#fff;font-weight:700}
-.cp-col{flex:1;min-width:0;overflow:auto}
+.cp-col{flex:1;min-width:0;overflow-y:auto;overflow-x:hidden}
 #cnBody>.cp-col:first-child{flex:0 0 56%}
 .cp-round{flex:none;width:150px;display:flex;flex-direction:column;gap:5px}
 .cp-rn{font-size:8px;letter-spacing:1px;color:#8fb6e8;font-weight:800}
@@ -858,6 +860,8 @@ document.addEventListener('pointerdown', function (e) {
 .soBtn{flex:1;padding:9px 6px;font-size:10px;font-weight:700;letter-spacing:.08em;border-radius:9px;border:1px solid rgba(120,190,255,.45);background:rgba(30,70,120,.75);color:#eaf4ff}
 .soBtn:active{background:#ffd24a;color:#0b1a2c}
 body.so-mode #buttons,body.so-mode #stick,body.so-mode #stickzone,body.so-mode #stickhint,body.so-mode #modechip,body.so-mode #ctlstrip{opacity:0;pointer-events:none}
+.cp-srow{display:flex;justify-content:space-between;gap:8px;font-size:8.6px;color:#c7ddf2;padding:1.5px 0;border-bottom:1px solid rgba(120,190,255,.10)}
+.cp-srow b{color:#fff}
 </style>
 
 <!-- ================= app shell: main menu, modes, teams, setup, preview ================= -->

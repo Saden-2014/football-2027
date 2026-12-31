@@ -4006,10 +4006,11 @@ function cpSimScore(h, a) {
   const goals = (b) => { let s = 0; for (let i = 0; i < 6; i++) { if (Math.random() < 0.26 + b * 0.05) s++; } return Math.min(s, 5); };
   return [goals(edge), goals(-edge)];
 }
-function cpSimFixture(f) {
+function cpSimFixture(f, koTie) {
   const s = cpSimScore(f.h, f.a);
   f.hs = s[0]; f.as = s[1]; f.done = true;
-  if (f.hs === f.as) { f.pen = Math.random() < 0.5 ? 'h' : 'a'; f.winner = f.pen === 'h' ? f.h : f.a; }
+  if (f.hs === f.as && koTie) { f.pen = Math.random() < 0.5 ? 'h' : 'a'; f.winner = f.pen === 'h' ? f.h : f.a; }
+  else if (f.hs === f.as) { f.pen = null; f.winner = null; }
   else f.winner = f.hs > f.as ? f.h : f.a;
 }
 
@@ -4124,9 +4125,10 @@ function cpAdvance(c) {
 
 /* everything else in the current matchday plays out on its own */
 function cpSimRest(c, where, r) {
-  if (where === 'league') { c.fixtures.forEach(f => { if (f.r === r && !f.done) cpSimFixture(f); }); }
-  else if (where === 'groups') { c.groups.forEach(g => g.fixtures.forEach(f => { if (f.r === r && !f.done) cpSimFixture(f); })); }
-  else { const rd = c.rounds[c.ri]; if (rd) rd.ties.forEach(t => { if (!t.done) cpSimFixture(t); }); }
+  const ko = where === 'cup' || where === 'ko';
+  if (where === 'league') { c.fixtures.forEach(f => { if (f.r === r && !f.done) cpSimFixture(f, false); }); }
+  else if (where === 'groups') { c.groups.forEach(g => g.fixtures.forEach(f => { if (f.r === r && !f.done) cpSimFixture(f, false); })); }
+  else { const rd = c.rounds[c.ri]; if (rd) rd.ties.forEach(t => { if (!t.done) cpSimFixture(t, ko); }); }
   if (c.kind === 'groups' && c.stage === 'groups') {
     const allDone = c.groups.every(g => g.fixtures.every(f => f.done));
     if (allDone) cpBuildKO(c);
@@ -4147,10 +4149,13 @@ function compOnFullTime(hs, as, penWinner) {
     fix.hs = hs; fix.as = as; fix.done = true;
     fix.stats = { shotsH: match.stats.shotsH, shotsA: match.stats.shotsA, possH: Math.round(match.stats.possH), possA: Math.round(match.stats.possA), cardsH: match.stats.cardsH, cardsA: match.stats.cardsA };
     if (match.goals && match.goals.length) fix.goals = match.goals.slice();
-    if (hs === as) {
+    const koTie = p.where === 'cup' || p.where === 'ko';
+    if (hs === as && koTie) {
       if (penWinner === 1 || penWinner === -1) fix.pen = penWinner === 1 ? 'h' : 'a';
       else fix.pen = Math.random() < 0.5 ? 'h' : 'a';      // data-only ties still need a winner
       fix.winner = fix.pen === 'h' ? fix.h : fix.a;
+    } else if (hs === as) {
+      fix.pen = null; fix.winner = null;                   // a league or group draw stays a draw
     }
     else fix.winner = hs > as ? fix.h : fix.a;
   }
@@ -4286,11 +4291,58 @@ function cpTieHtml(t, meId) {
 function cpTableHtml(ids, fixtures, meId, title) {
   const tbl = cpTable(ids, fixtures);
   let h = title ? '<div class="cp-lbl">' + title + '</div>' : '';
-  h += '<table class="cp-tbl"><tr><th>#</th><th>TEAM</th><th>P</th><th>W</th><th>D</th><th>L</th><th>GD</th><th>PTS</th></tr>';
+  h += '<table class="cp-tbl"><tr><th>#</th><th>TEAM</th><th>P</th><th>W</th><th>D</th><th>L</th><th>GF</th><th>GA</th><th>GD</th><th>PTS</th></tr>';
   tbl.forEach((r, i) => {
-    h += '<tr class="' + (r.id === meId ? 'me' : '') + '"><td>' + (i + 1) + '</td><td>' + cpShort(r.id) + '</td><td>' + r.p + '</td><td>' + r.w + '</td><td>' + r.d + '</td><td>' + r.l + '</td><td>' + (r.gf - r.ga) + '</td><td><b>' + r.pts + '</b></td></tr>';
+    h += '<tr class="' + (r.id === meId ? 'me' : '') + '"><td>' + (i + 1) + '</td><td>' + cpShort(r.id) + '</td><td>' + r.p + '</td><td>' + r.w + '</td><td>' + r.d + '</td><td>' + r.l + '</td><td>' + r.gf + '</td><td>' + r.ga + '</td><td>' + (r.gf - r.ga) + '</td><td><b>' + r.pts + '</b></td></tr>';
   });
   return h + '</table>';
+}
+
+
+/* what the match engine recorded: your last played fixture and the scorers so far */
+function cpAllFixtures(c) {
+  const out = [];
+  if (c.kind === 'league') { c.fixtures.forEach(f => out.push(f)); return out; }
+  if (c.kind === 'cup') { (c.rounds || []).forEach(r => r.ties.forEach(t => out.push(t))); return out; }
+  if (c.groups) c.groups.forEach(g => g.fixtures.forEach(f => out.push(f)));
+  if (c.rounds) c.rounds.forEach(r => r.ties.forEach(t => out.push(t)));
+  return out;
+}
+
+function cpStatsPanel(c, me) {
+  const all = cpAllFixtures(c);
+  const played = all.filter(f => f.done && f.stats && (f.h === me || f.a === me));
+  const last = played.length ? played[played.length - 1] : null;
+  const tally = {};
+  all.forEach(f => {
+    if (!f.goals) return;
+    f.goals.forEach(g => {
+      const key = g.name + '|' + g.team;
+      if (!tally[key]) tally[key] = { name: g.name, team: g.team, n: 0 };
+      tally[key].n++;
+    });
+  });
+  const top = Object.keys(tally).map(k => tally[k]).sort((a, b) => b.n - a.n).slice(0, 5);
+  if (!last && !top.length) return '';
+  let h = '<div class="cp-col" style="min-width:190px">';
+  if (last) {
+    const st = last.stats;
+    const tot = Math.max(1, st.possH + st.possA);
+    const ph = Math.round(st.possH / tot * 100);
+    h += '<div class="cp-lbl">YOUR LAST MATCH</div>';
+    h += '<div style="font-size:9px;color:#dce9f8;margin-bottom:3px">' + cpShort(last.h) + ' ' + last.hs + ' - ' + last.as + ' ' + cpShort(last.a) + (last.pen ? ' <span style="color:#ffd24a">pens</span>' : '') + '</div>';
+    h += '<div class="cp-srow"><span>POSSESSION</span><b>' + ph + '% / ' + (100 - ph) + '%</b></div>';
+    h += '<div class="cp-srow"><span>SHOTS</span><b>' + st.shotsH + ' / ' + st.shotsA + '</b></div>';
+    h += '<div class="cp-srow"><span>CARDS</span><b>' + st.cardsH + ' / ' + st.cardsA + '</b></div>';
+  }
+  if (top.length) {
+    h += '<div class="cp-lbl" style="margin-top:6px">TOP SCORERS</div>';
+    top.forEach(s => {
+      h += '<div class="cp-srow"><span>' + s.name + ' <i style="color:#7fa8cd;font-style:normal">' + cpShort(s.team) + '</i></span><b>' + s.n + '</b></div>';
+    });
+    h += '<div style="font-size:7.6px;color:#7fa8cd;margin-top:3px">goals scored in matches you played</div>';
+  }
+  return h + '</div>';
 }
 
 function renderComp() {
@@ -4308,7 +4360,7 @@ function renderComp() {
   sub.textContent = cpName(me) + ' \u00B7 ' + c.size + ' teams \u00B7 ' + (c.champion ? 'FINISHED' : c.kind === 'league' ? 'MATCHDAY ' + (cpCurrentR(c) + 1) : c.stage === 'groups' ? 'GROUP STAGE' : (c.rounds[c.ri] ? c.rounds[c.ri].name : 'DONE'));
 
   if (c.champion) {
-    body.innerHTML = '<div class="cp-champ"><div style="font-size:26px">\uD83C\uDFC6</div><div>' + cpName(c.champion) + '</div><div style="font-size:9px;color:#a9c7ea;letter-spacing:.6px">' + (c.champion === me ? 'YOUR CLUB WON IT' : 'WINNER') + '</div></div>';
+    body.innerHTML = '<div class="cp-champ"><div style="font-size:26px">\uD83C\uDFC6</div><div>' + cpName(c.champion) + '</div><div style="font-size:9px;color:#a9c7ea;letter-spacing:.6px">' + (c.champion === me ? 'YOUR CLUB WON IT' : 'WINNER') + '</div></div>' + cpStatsPanel(c, me);
     return;
   }
 
@@ -4321,7 +4373,7 @@ function renderComp() {
       const score = f.done ? f.hs + ' - ' + f.as : 'v';
       h += '<div class="cp-fx' + (on ? ' me' : '') + '"><span>' + cpShort(f.h) + '</span><span>' + score + '</span><span>' + cpShort(f.a) + '</span></div>';
     });
-    body.innerHTML = h + '</div>';
+    body.innerHTML = h + '</div>' + cpStatsPanel(c, me);
     return;
   }
 
@@ -4340,7 +4392,7 @@ function renderComp() {
       }));
       h += '</div>';
     }
-    body.innerHTML = h;
+    body.innerHTML = h + cpStatsPanel(c, me);
     return;
   }
 
@@ -4352,7 +4404,7 @@ function renderComp() {
     rd.ties.forEach(t => { h += cpTieHtml(t, me); });
     h += '</div>';
   });
-  body.innerHTML = h;
+  body.innerHTML = h + cpStatsPanel(c, me);
 }
 
 if (APP.activeComp && APP.comps[APP.activeComp] && APP.comps[APP.activeComp].champion === null) {
