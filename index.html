@@ -121,7 +121,9 @@
     box-shadow:0 0 16px rgba(205,222,255,.6), inset 0 -4px 9px rgba(0,0,0,.22)}
   #bSwitch b{font-size:17px;line-height:1;letter-spacing:0}
   #bSwitch span{font-size:9px;letter-spacing:.5px}
-  #bSwitch::before{content:'';position:absolute;inset:-11px;border-radius:50%}   /* a larger touch area than the disc */
+  #bSwitch::before{content:'';position:absolute;inset:-13px;border-radius:50%}   /* a larger touch area than the disc */
+  /* SWITCH is on screen in both sets, so it can never be taken away by a mode flip */
+  #buttons #bSwitch{display:flex;z-index:9;box-shadow:0 3px 12px rgba(0,0,0,.5),0 0 0 2px rgba(255,255,255,.22)}
   #bSwitch:active,#bSwitch.on{transform:scale(.9);filter:brightness(1.22)}
   #bTackle{width:68px;height:68px;right:0;bottom:6px;font-size:12px;display:none;
     background:radial-gradient(circle at 38% 32%, #ff9d5c, #b3450a 72%);box-shadow:0 0 16px rgba(240,120,40,.45)}

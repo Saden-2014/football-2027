@@ -2418,7 +2418,7 @@ function drawCtlStrip() {
   let html = `<span class="chip mode">${atk ? 'ATTACK' : 'DEFEND'}</span>`;
   if (touch) {
     html += atk
-      ? chip(null, 'SHOOT') + chip(null, 'PASS') + chip(null, 'THRU') + chip(null, 'SPRINT') + chip(null, 'SWIPE ↑ RAINBOW')
+      ? chip(null, 'SHOOT') + chip(null, 'PASS') + chip(null, 'THRU') + chip(null, 'SPRINT') + chip(null, 'SWITCH') + chip(null, 'SWIPE ↑ RAINBOW')
       : chip(null, 'TACKLE') + chip(null, 'SPRINT') + chip(null, 'SWITCH');
   } else {
     html += atk
@@ -2449,9 +2449,11 @@ function updateMode(dt) {
   if (next !== uiMode) { uiMode = next; applyMode(); }
 }
 
-function bindBtn(id, onDown, onUp) {
+function bindBtn(id, onDown, onUp, alwaysLive) {
   const el = document.getElementById(id);
-  el.addEventListener('pointerdown', (e) => { e.preventDefault(); if (modeLock > 0) return; sfx.resume(); el.classList.add('on'); onDown && onDown(); });
+  // SWITCH and SPRINT are drawn in both the attack and the defend set, so the
+  // short lock that protects a just-appeared button must not eat their taps
+  el.addEventListener('pointerdown', (e) => { e.preventDefault(); if (modeLock > 0 && !alwaysLive) return; sfx.resume(); el.classList.add('on'); onDown && onDown(); });
   const up = (e) => { el.classList.remove('on'); onUp && onUp(); };
   el.addEventListener('pointerup', up);
   el.addEventListener('pointercancel', up);
@@ -2494,8 +2496,8 @@ bindBtn('bSprint',
   () => {
     sprintPress.on = false;
     input.sprint = false;      // releasing SPRINT only stops the sprint
-  });
-bindBtn('bSwitch', () => switchPlayer());
+  }, true);
+bindBtn('bSwitch', () => switchPlayer(), null, true);
 /* TACKLE: tap for a standing tackle, hold past 0.3 s for a hard tackle */
 const tackleHold = { on: false, t: 0 };
 bindBtn('bTackle',
@@ -2508,6 +2510,9 @@ bindBtn('bTackle',
   });
 
 let lastSwitched = null;
+let switchFreeze = 0;        // after SWITCH on the ball the carrier stays with the AI for a moment
+let lastOwnerSeen = null;
+
 function switchPlayer() {
   const pool = homeTeam.filter(p => p !== controlled && p.role !== 'GK' && p.down <= 0 && !p.off);
   if (!pool.length) return;
@@ -2532,7 +2537,13 @@ function switchPlayer() {
     if (p === lastSwitched) s -= 7;           // do not bounce between the same two men
     if (s > bs) { bs = s; best = p; }
   }
-  if (best) { lastSwitched = best; setControlled(best); showHint('Switched to ' + best.name, 800); }
+  if (best) {
+    lastSwitched = best; setControlled(best);
+    // switching while he carries: the man on the ball keeps it for the AI and
+    // control goes where the next pass should go, so the button always answers
+    if (carrier === controlled || (carrier && carrier.team === 1)) switchFreeze = 1.4;
+    showHint('Switched to ' + best.name, 800);
+  }
 }
 
 function hardTackle() {
@@ -2776,8 +2787,11 @@ function updateControlled(dt) {
     }
     controlled.autoT = 0;
   }
-  // take control of the team-mate on the ball
-  if (ball.owner && ball.owner.team === 1 && ball.owner !== controlled) setControlled(ball.owner);
+  // take control of the team-mate on the ball, unless the player has just
+  // asked to switch off the carrier with the SWITCH button
+  if (switchFreeze > 0) switchFreeze = Math.max(0, switchFreeze - dt);
+  if (ball.owner !== lastOwnerSeen) { switchFreeze = 0; lastOwnerSeen = ball.owner; }
+  if (ball.owner && ball.owner.team === 1 && ball.owner !== controlled && switchFreeze <= 0) setControlled(ball.owner);
 
   /* the stick and the keys both speak screen language: x is right, y is up
      the screen. Convert once, through the camera's own basis, so "up" always
@@ -3188,7 +3202,9 @@ function applyQuality() {
 function touchOn() {
   if (SETTINGS.touch === 'on') return true;
   if (SETTINGS.touch === 'off') return false;
-  return window.matchMedia('(pointer: coarse)').matches || window.innerWidth < 900;
+  // a phone held in landscape can report a fine pointer until the first touch,
+  // so a short viewport counts as touch too: the pad must never vanish on a phone
+  return window.matchMedia('(pointer: coarse)').matches || window.innerWidth < 900 || window.innerHeight < 500;
 }
 function applyTouch() {
   const on = touchOn();
