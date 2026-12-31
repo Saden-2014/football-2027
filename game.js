@@ -980,11 +980,23 @@ const match = {
 let pendingOffside = null;
 let offsideExempt = false;   // set by a goal kick, throw-in or corner, cleared by the next ball played   // { player, team, t } set when a pass finds a man in an offside position
 
+/* at a kick off nobody stands in the opponent's half: the front three drop
+   behind the halfway line instead of taking their open-play slots */
+function kickoffTarget(p, out) {
+  let fx = p.slot.x;
+  if (p.role === 'ATT') fx = -0.13;
+  else if (p.role === 'MID') fx = Math.min(fx, -0.20);
+  if (side(p.team) === -1) fx = -fx;
+  const x = THREE.MathUtils.clamp(fx * HL * 0.92, -HL + 3, HL - 3);
+  const z = THREE.MathUtils.clamp(p.slot.z * HW * 0.86, -HW + 3, HW - 3);
+  return out.set(x, 0, z);
+}
+
 function resetPositions(kickoffTeam) {
   match.celebrating = false;
   swipeKick = null; penalty = null; showAimCue(false); offsideExempt = false;
   for (const p of players) {
-    const t = p.formationTarget(new THREE.Vector3());
+    const t = kickoffTarget(p, new THREE.Vector3());
     p.place(t.x, t.z);
     p.facing.set(side(p.team), 0, 0);
     p.stamina = Math.min(1, p.stamina + 0.35);
@@ -1980,6 +1992,26 @@ function callOffside(team, receiver) {
 /* ---------------------------------------------------------
    cards
    --------------------------------------------------------- */
+function mmss(sec) {
+  const mm = String(Math.floor(sec / 60)).padStart(2, '0');
+  const ss = String(Math.floor(sec % 60)).padStart(2, '0');
+  return mm + ':' + ss;
+}
+
+/* the half-time and full-time cards: crests, names, score, period, clock */
+function fillMatchCard(prefix, period, clockLabel) {
+  const txt = (id, v) => { const e = document.getElementById(id); if (e) e.textContent = v; };
+  txt(prefix + 'NameH', teamHomeSel.name);
+  txt(prefix + 'NameA', teamAwaySel.name);
+  txt(prefix + 'Score', match.scoreHome + ' - ' + match.scoreAway);
+  txt(prefix + 'Clock', clockLabel || clockText());
+  txt(prefix + 'Period', period);
+  const ch = document.getElementById(prefix + 'CrestH');
+  const ca = document.getElementById(prefix + 'CrestA');
+  if (ch) ch.style.background = 'linear-gradient(140deg,' + teamHomeSel.crest[0] + ',' + teamHomeSel.crest[1] + ')';
+  if (ca) ca.style.background = 'linear-gradient(140deg,' + teamAwaySel.crest[0] + ',' + teamAwaySel.crest[1] + ')';
+}
+
 function statsHtml() {
   const st = match.stats;
   const total = Math.max(1, st.possH + st.possA);
@@ -2276,7 +2308,7 @@ function showBanner(text, sub) {
 }
 
 function clockText() {
-  const t = Math.min(match.clock, HALF_SECONDS);
+  const t = Math.min(match.clock, HALF_SECONDS * 2);
   const mm = String(Math.floor(t / 60)).padStart(2, '0');
   const ss = String(Math.floor(t % 60)).padStart(2, '0');
   return mm + ':' + ss;
@@ -2362,6 +2394,8 @@ function endStick(e) {
 }
 stickZone.addEventListener('pointerup', endStick);
 stickZone.addEventListener('pointercancel', endStick);
+window.addEventListener('blur', () => { input.x = 0; input.y = 0; input.sprint = false; for (const k in keys) keys[k] = false; stickActive = false; stickId = null; });
+document.addEventListener('visibilitychange', () => { if (document.hidden) { input.x = 0; input.y = 0; input.sprint = false; for (const k in keys) keys[k] = false; stickActive = false; stickId = null; } });
 
 /* ---------- contextual control sets ----------
    The pad shows one set at a time: attack (shoot / pass / through / sprint / switch)
@@ -2458,10 +2492,8 @@ const sprintPress = { on: false, t: 0 };
 bindBtn('bSprint',
   () => { sprintPress.on = true; sprintPress.t = performance.now(); input.sprint = true; },
   () => {
-    const held = sprintPress.on ? (performance.now() - sprintPress.t) / 1000 : 0;
     sprintPress.on = false;
-    input.sprint = false;
-    if (held > 0 && held < 0.3 && ball.owner !== controlled) switchPlayer();
+    input.sprint = false;      // releasing SPRINT only stops the sprint
   });
 bindBtn('bSwitch', () => switchPlayer());
 /* TACKLE: tap for a standing tackle, hold past 0.3 s for a hard tackle */
@@ -2747,7 +2779,10 @@ function updateControlled(dt) {
   // take control of the team-mate on the ball
   if (ball.owner && ball.owner.team === 1 && ball.owner !== controlled) setControlled(ball.owner);
 
-  let mx = 0, mz = 0;
+  /* the stick and the keys both speak screen language: x is right, y is up
+     the screen. Convert once, through the camera's own basis, so "up" always
+     means "away from the camera" whichever camera mode is running. */
+  let ix = 0, iy = 0;
   let kx = 0, kz = 0;
   if (keys['a'] || keys['arrowleft']) kx -= 1;
   if (keys['d'] || keys['arrowright']) kx += 1;
@@ -2755,11 +2790,23 @@ function updateControlled(dt) {
   if (keys['s'] || keys['arrowdown']) kz += 1;
   if (kx || kz) {
     const d = Math.hypot(kx, kz);
-    mx = kx / d; mz = kz / d;
+    ix = kx / d; iy = -kz / d;
   } else if (Math.abs(input.x) > 0.08 || Math.abs(input.y) > 0.08) {
-    mx = input.x; mz = -input.y;
+    ix = input.x; iy = input.y;
+    const d = Math.hypot(ix, iy);
+    if (d > 1) { ix /= d; iy /= d; }
+  }
+  let mx = 0, mz = 0;
+  if (ix || iy) {
+    camera.getWorldDirection(_camFwd);
+    _camFwd.y = 0;
+    if (_camFwd.lengthSq() < 1e-5) _camFwd.set(side(1), 0, 0);
+    _camFwd.normalize();
+    const rx = -_camFwd.z, rz = _camFwd.x;        // screen right, on the ground
+    mx = rx * ix + _camFwd.x * iy;
+    mz = rz * ix + _camFwd.z * iy;
     const d = Math.hypot(mx, mz);
-    if (d > 1) { mx /= d; mz /= d; }
+    if (d > 1e-5) { mx /= d; mz /= d; }           // a diagonal is never faster
   }
 
   const sprinting = (input.sprint || keys[' ']) && (mx || mz) && controlled.stamina > 0.06;
@@ -2819,7 +2866,7 @@ function updateMatch(dt) {
     if (match.half === 1 && match.clock >= HALF_SECONDS) {
       match.clock = HALF_SECONDS;
       match.phase = 'halftime';
-      document.getElementById('halfScore').textContent = match.scoreHome + ' - ' + match.scoreAway;
+      fillMatchCard('half', 'HALF TIME', mmss(HALF_SECONDS));
       const hs = document.getElementById('halfStats');
       if (hs) hs.innerHTML = statsHtml();
       document.getElementById('ovHalf').classList.add('show');
@@ -2827,7 +2874,7 @@ function updateMatch(dt) {
     } else if (match.half === 2 && match.clock >= HALF_SECONDS * 2) {
       match.clock = HALF_SECONDS * 2;
       match.phase = 'fulltime';
-      document.getElementById('fullScore').textContent = match.scoreHome + ' - ' + match.scoreAway;
+      fillMatchCard('full', 'FULL TIME', mmss(HALF_SECONDS * 2));
       const fs = document.getElementById('fullStats');
       if (fs) fs.innerHTML = statsHtml();
       const d = match.scoreHome - match.scoreAway;
@@ -2931,6 +2978,7 @@ const camPos = new THREE.Vector3(0, 34, 62);
 const camLook = new THREE.Vector3(0, 0, 0);
 
 const _camT = new THREE.Vector3(), _camL = new THREE.Vector3();
+const _camFwd = new THREE.Vector3();
 let shakeT = 0, shakeAmp = 0;
 let slowT = 0;                     // cinematic slow motion after a powerful shot
 const SLOW_SCALE = 0.34, SLOW_LEN = 0.55;
