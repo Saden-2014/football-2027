@@ -634,9 +634,15 @@ const ballMesh = new THREE.Mesh(
   new THREE.MeshLambertMaterial({ map: makeBallTexture() })
 );
 ballMesh.castShadow = true;
-ballMesh.scale.setScalar(2.2);        // drawn larger than life so it reads at phone size
+/* a hairline rim so a true-size ball still reads on a phone screen */
+const ballRim = new THREE.Mesh(
+  new THREE.SphereGeometry(BALL_R * 1.14, 16, 12),
+  new THREE.MeshBasicMaterial({ color: 0xffffff, side: THREE.BackSide, transparent: true, opacity: 0.55, depthWrite: false })
+);
+ballMesh.add(ballRim);
+ballMesh.scale.setScalar(1.35);       // true scale (0.44 m) is too small to follow on a phone; 1.35 is the smallest that reads
 scene.add(ballMesh);
-const ballShadow = makeBlob(1.3);
+const ballShadow = makeBlob(0.7);
 
 /* ---- ball model: "Simple soccer football" by Smirnoff Alexander (CC-BY),
         Poly Pizza (poly.pizza/m/57u6P7Sr7K0). Loaded dynamically so a
@@ -1364,7 +1370,8 @@ function updateBallPhysics(dt) {
     }
     const spd = Math.hypot(p.vel.x, p.vel.z);
     const wob = spd > 1.2 ? Math.sin(performance.now() * 0.009) * 0.07 : 0;
-    ball.pos.set(p.pos.x + fx * (0.58 + wob), BALL_R, p.pos.z + fz * (0.58 + wob));
+    // carried slightly to his right, so his own body does not hide the ball from the camera
+    ball.pos.set(p.pos.x + fx * (0.52 + wob) - fz * 0.22, BALL_R, p.pos.z + fz * (0.52 + wob) + fx * 0.22);
     ball.vel.set(p.vel.x, 0, p.vel.z);
     // goalkeeper holds the ball briefly
     if (p.role === 'GK') {
@@ -1395,7 +1402,7 @@ function updateBallPhysics(dt) {
   if (ballShadow) {
     const h = Math.max(0, ball.pos.y - BALL_R);
     ballShadow.position.set(ball.pos.x, 0.015, ball.pos.z);
-    ballShadow.scale.setScalar(1.3 + h * 0.4);
+    ballShadow.scale.setScalar(0.7 + h * 0.22);
     ballShadow.material.opacity = Math.max(0.18, 0.8 - h * 0.3);
   }
   if (!ball.owner) {
@@ -2523,8 +2530,8 @@ function updateCamera(dt) {
     const ax = p.pos.x * 0.82 + ball.pos.x * 0.18;
     const az = p.pos.z * 0.86 + ball.pos.z * 0.14;
     const desk = !touchOn();
-    const back = portrait ? 20 : (desk ? 15.5 : 16.5);
-    const high = portrait ? 24 : (desk ? 16.5 : 17.5);
+    const back = portrait ? 19 : (desk ? 14.5 : 15.5);
+    const high = portrait ? 23 : (desk ? 15.5 : 16.5);
     const camX = THREE.MathUtils.clamp(ax - dir * back + p.vel.x * 0.10, -HL - 6, HL + 6);
     target = new THREE.Vector3(camX, high, az * 0.72 + 3.5);
     look = new THREE.Vector3(
