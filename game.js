@@ -780,6 +780,11 @@ class Player {
     this.autoT = 0;         // scripted run (rainbow flick follow-through)
     this.autoV = null;
     this.autoCollect = 0;
+    this.slideT = 0;        // sliding challenge on the ground
+    this.slideDir = new THREE.Vector3();
+    this.slideSpeed = 0;
+    this.getUpT = 0;        // standing back up after a slide
+    this.lungeT = 0;        // standing tackle lunge
     this.diveDir = 1;
     this.tackleCd = 0;
     this.yellows = 0;
@@ -1257,6 +1262,18 @@ function integrate(p, dt) {
   p.pos.x = THREE.MathUtils.clamp(p.pos.x, -lim, lim);
   p.pos.z = THREE.MathUtils.clamp(p.pos.z, -HW + 0.6, HW - 0.6);
 
+  if (p.slideT > 0) {
+    p.slideT = Math.max(0, p.slideT - dt);
+    p.slideSpeed = Math.max(0, p.slideSpeed - 7.5 * dt);   // grass friction
+    p.vel.x = p.slideDir.x * p.slideSpeed;
+    p.vel.z = p.slideDir.z * p.slideSpeed;
+    if (p.slideT === 0) { p.getUpT = 0.45; p.vel.multiplyScalar(0.2); }
+  } else if (p.getUpT > 0) {
+    p.getUpT = Math.max(0, p.getUpT - dt);
+    p.vel.multiplyScalar(Math.max(0, 1 - dt * 5));
+  }
+  if (p.lungeT > 0) p.lungeT = Math.max(0, p.lungeT - dt);
+
   const sp = Math.hypot(p.vel.x, p.vel.z);
   if (sp > 0.35) {
     // he turns through an arc rather than snapping to a new direction
@@ -1273,6 +1290,35 @@ function integrate(p, dt) {
   animatePlayer(p, dt);
 }
 
+
+/* bodies keep each other apart with a soft positional push, not an impulse:
+   no bouncing, no launching, and a sliding player keeps his momentum */
+function separatePlayers() {
+  const R = 0.62;
+  for (let i = 0; i < players.length; i++) {
+    const a = players[i];
+    if (a.off) continue;
+    for (let j = i + 1; j < players.length; j++) {
+      const b = players[j];
+      if (b.off) continue;
+      let dx = b.pos.x - a.pos.x, dz = b.pos.z - a.pos.z;
+      const d2 = dx * dx + dz * dz;
+      if (d2 > R * R || d2 < 1e-6) continue;
+      const d = Math.sqrt(d2);
+      dx /= d; dz /= d;
+      const push = (R - d) * 0.5;
+      const aw = a.slideT > 0 ? 0.3 : 1, bw = b.slideT > 0 ? 0.3 : 1;
+      a.pos.x -= dx * push * aw; a.pos.z -= dz * push * aw;
+      b.pos.x += dx * push * bw; b.pos.z += dz * push * bw;
+      const rel = (b.vel.x - a.vel.x) * dx + (b.vel.z - a.vel.z) * dz;
+      if (rel < 0) {
+        const imp = rel * 0.35;
+        a.vel.x += dx * imp; a.vel.z += dz * imp;
+        b.vel.x -= dx * imp; b.vel.z -= dz * imp;
+      }
+    }
+  }
+}
 
 /* ---------------------------------------------------------
    procedural animation
@@ -1297,14 +1343,33 @@ function animatePlayer(p, dt) {
     p.downT = (p.downT || 0) + dt;
     const up = p.down < 0.45 ? p.down / 0.45 : 1;
     const fall = Math.min(1, p.downT * 3.4) * up;
+    const ang = -1.35 * fall;
     mesh.rotation.y = yaw;
-    mesh.rotation.x = -1.35 * fall;
+    mesh.rotation.x = ang;
     mesh.rotation.z = 0;
-    mesh.position.y = -0.1 * fall;
+    mesh.position.y = (0.20 - 0.90 * Math.cos(ang)) * fall;
     p.legL.rotation.x = -0.7 * fall; p.legR.rotation.x = 0.45 * fall;
     p.kneeL.rotation.x = 0.9 * fall; p.kneeR.rotation.x = 0.4 * fall;
     p.armL.rotation.x = -1.3 * fall; p.armR.rotation.x = -1.0 * fall;
     p.armL.rotation.z = -0.1; p.armR.rotation.z = 0.1;
+    return;
+  }
+  if (p.slideT > 0 || p.getUpT > 0) {
+    const slide = p.slideT > 0;
+    const k = slide ? Math.min(1, (0.9 - p.slideT) * 4.5) : Math.min(1, p.getUpT / 0.45);
+    const low = slide ? k : (1 - k);
+    mesh.rotation.y = yaw;
+    mesh.rotation.x = -0.55 * low;
+    mesh.rotation.z = 0;
+    mesh.position.y = -0.42 * low;
+    p.legR.rotation.x = -1.25 * low;
+    p.legL.rotation.x = -0.55 * low;
+    p.kneeR.rotation.x = 0.35 * low;
+    p.kneeL.rotation.x = 0.75 * low;
+    p.armL.rotation.x = -0.9 * low;
+    p.armR.rotation.x = 0.5 * low;
+    p.armL.rotation.z = -0.5 * low;
+    p.armR.rotation.z = 0.5 * low;
     return;
   }
   if (p.dive > 0) {
@@ -1312,9 +1377,10 @@ function animatePlayer(p, dt) {
     p.dive = Math.max(0, p.dive - dt);
     const k = Math.min(1, (0.75 - p.dive) * 5);
     mesh.rotation.y = yaw;
-    mesh.rotation.z = -p.diveDir * 1.25 * k;
+    const dAng = 1.25 * k;
+    mesh.rotation.z = -p.diveDir * dAng;
     mesh.rotation.x = 0;
-    mesh.position.y = 0.16 * k;
+    mesh.position.y = Math.min(0, (0.16 - 0.90 * Math.cos(dAng)) * k);
     p.armL.rotation.z = -1.3 * k; p.armR.rotation.z = 1.3 * k;
     p.armL.rotation.x = 0; p.armR.rotation.x = 0;
     p.legL.rotation.x = 0.2 * k; p.legR.rotation.x = -0.2 * k;
@@ -1354,6 +1420,18 @@ function animatePlayer(p, dt) {
   mesh.rotation.y = yaw;
   if (p.kickT > 0) p.kickT = Math.max(0, p.kickT - dt);
   if (p.celebT > 0) p.celebT = Math.max(0, p.celebT - dt);
+
+  if (p.lungeT > 0) {
+    const lk = Math.sin(Math.min(1, 1 - p.lungeT / 0.34) * Math.PI);
+    mesh.rotation.x = -0.18 * lk;
+    mesh.position.y = -0.12 * lk;
+    p.legR.rotation.x = -1.1 * lk;
+    p.kneeR.rotation.x = 0.15 * lk;
+    p.legL.rotation.x = 0.35 * lk;
+    p.armL.rotation.x = -0.6 * lk;
+    p.armR.rotation.x = 0.4 * lk;
+    return;
+  }
 
   const isGK = p.role === 'GK';
   const ownGoalX = -side(p.team) * HL;
@@ -2257,7 +2335,11 @@ function hardTackle() {
   const target = ball.owner;
   const dir = new THREE.Vector3(ball.pos.x - p.pos.x, 0, ball.pos.z - p.pos.z);
   if (dir.lengthSq() > 0.001) dir.normalize();
-  p.vel.addScaledVector(dir, 14);
+  // he goes to ground: a controlled slide along the grass, never a launch
+  p.slideDir.copy(dir);
+  p.slideT = 0.9;
+  p.slideSpeed = Math.min(9.5, tackleSpeed + 3.2);
+  p.vel.set(dir.x * p.slideSpeed, 0, dir.z * p.slideSpeed);
   if (target && target.team !== p.team && p.pos.distanceTo(target.pos) < 3.0) {
     const toTackler = new THREE.Vector3(p.pos.x - target.pos.x, 0, p.pos.z - target.pos.z);
     if (toTackler.lengthSq() > 0.001) toTackler.normalize();
@@ -2272,7 +2354,7 @@ function hardTackle() {
     if (Math.random() < pFoul) {
       // foul: both down, ball stopped at the spot, free kick to the side that was fouled
       target.down = 1.15; target.vel.set(0, 0, 0);
-      p.down = 1.35; p.vel.set(0, 0, 0);
+      p.slideT = 0.55; p.slideSpeed = Math.min(4.5, p.slideSpeed);
       ball.owner = null; ball.vel.set(0, 0, 0);
       ball.pos.set(target.pos.x, BALL_R, target.pos.z);
       ball.cooldown = 1.3;
@@ -2296,28 +2378,28 @@ function hardTackle() {
       }
     } else if (Math.random() < 0.78) {
       giveBall(p);
-      target.down = 1.7; target.vel.set(0, 0, 0); target.kickCd = 0.8;
+      target.down = 1.1; target.vel.set(0, 0, 0); target.kickCd = 0.8;
       showHint('Hard tackle won', 900);
     } else {
       target.kickCd = 0.15;
-      p.down = 1.1;
       showHint('Slid past him', 800);
     }
   } else if (!target && p.pos.distanceTo(ball.pos) < 2.4) {
     giveBall(p);
   } else {
-    p.down = 0.9;   // went to ground for nothing
+    p.slideT = 0.7; // went to ground for nothing
     showHint('Nothing there', 700);
   }
 }
 
 function doTackle() {
-  if (controlled.down > 0 || controlled.tackleCd > 0) return;
+  if (controlled.down > 0 || controlled.slideT > 0 || controlled.tackleCd > 0) return;
   controlled.tackleCd = 0.6;
+  controlled.lungeT = 0.34;                 // the leg goes out, then comes back
   const target = ball.owner;
   const dir = new THREE.Vector3(ball.pos.x - controlled.pos.x, 0, ball.pos.z - controlled.pos.z);
   if (dir.lengthSq() > 0.001) dir.normalize();
-  controlled.vel.addScaledVector(dir, 9);
+  controlled.vel.addScaledVector(dir, 4.5); // a step in, not a charge
   if (target && target.team !== controlled.team && controlled.pos.distanceTo(target.pos) < 2.5) {
     if (Math.random() < 0.8) {
       giveBall(controlled);
@@ -2588,6 +2670,7 @@ function updateMatch(dt) {
       }
       integrate(p, dt);
     }
+    separatePlayers();
     updateBallPhysics(dt);
     if (!waiting) tryPossession(dt);
     if (freeKick) {
