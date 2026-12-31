@@ -974,6 +974,11 @@ const match = {
   goalCam: 0,
   goalScorer: null,
   crowdSurge: 0,
+  knockout: false,        // a knockout tie can go to extra time and penalties
+  et: 0,                  // 0 none, 1 after the first extra period, 2 after the second
+  so: null,               // penalty shootout state
+  soWinner: null,         // 1 or -1 once the shootout is decided
+  goals: [],              // { team, name, clock } for the scorers list
   stats: { shotsH: 0, shotsA: 0, foulsH: 0, foulsA: 0, cardsH: 0, cardsA: 0, possH: 0, possA: 0 }
 };
 
@@ -1700,6 +1705,7 @@ function checkGoal() {
 function scoreGoal(team) {
   const scorer = ball.lastKicker;
   if (team === 1) match.scoreHome++; else match.scoreAway++;
+  if (scorer) match.goals.push({ team: team, name: scorer.name, clock: Math.round(match.clock) });
   updateScore();
   showBanner('GOAL!', scorer ? scorer.name.toUpperCase() + ' · ' + teamName(1) + ' ' + match.scoreHome + ' - ' + match.scoreAway + ' ' + teamName(-1) : '');
   if (scorer) {
@@ -2308,10 +2314,25 @@ function showBanner(text, sub) {
 }
 
 function clockText() {
+  if (match.half >= 3) {
+    /* extra time reads as real minutes: 90:00 through 120:00 */
+    const over = Math.max(0, match.clock - HALF_SECONDS * 2);
+    const total = 90 + (over / ET_HALF()) * 15;
+    const mm = String(Math.min(120, Math.floor(total))).padStart(2, '0');
+    const ss = String(Math.floor((total % 1) * 60)).padStart(2, '0');
+    return mm + ':' + ss;
+  }
   const t = Math.min(match.clock, HALF_SECONDS * 2);
   const mm = String(Math.floor(t / 60)).padStart(2, '0');
   const ss = String(Math.floor(t % 60)).padStart(2, '0');
   return mm + ':' + ss;
+}
+
+function periodLabel() {
+  if (match.phase === 'shootout') return 'PENALTIES';
+  if (match.half === 3) return 'EXTRA TIME';
+  if (match.half === 4) return 'EXTRA TIME';
+  return match.half === 1 ? 'FIRST HALF' : 'SECOND HALF';
 }
 
 function drawMini() {
@@ -2887,17 +2908,19 @@ function updateMatch(dt) {
       sfx.whistle();
     } else if (match.half === 2 && match.clock >= HALF_SECONDS * 2) {
       match.clock = HALF_SECONDS * 2;
-      match.phase = 'fulltime';
-      fillMatchCard('full', 'FULL TIME', mmss(HALF_SECONDS * 2));
-      const fs = document.getElementById('fullStats');
-      if (fs) fs.innerHTML = statsHtml();
-      const d = match.scoreHome - match.scoreAway;
-      document.getElementById('fullLine').textContent = d === 0 ? 'A draw.' : (d > 0 ? teamName(1) + ' win.' : teamName(-1) + ' win.');
-      document.getElementById('ovFull').classList.add('show');
-      compOnFullTime(match.scoreHome, match.scoreAway);
-      sfx.whistle();
+      if (match.knockout && match.scoreHome === match.scoreAway) startExtraTime();
+      else doFullTime();
+    } else if (match.half === 3 && match.clock >= HALF_SECONDS * 2 + ET_HALF()) {
+      match.clock = HALF_SECONDS * 2 + ET_HALF();
+      startEtBreak();
+    } else if (match.half === 4 && match.clock >= ET_TOTAL()) {
+      match.clock = ET_TOTAL();
+      if (match.scoreHome === match.scoreAway) startShootout();
+      else doFullTime();
     }
   }
+
+  if (match.phase === 'shootout') updateShootout(dt);
 
   if (match.goalCam > 0) match.goalCam = Math.max(0, match.goalCam - dt);
   const active = match.phase === 'play' || match.phase === 'kickoff';
@@ -3029,6 +3052,14 @@ function updateCamera(dt) {
   if (Math.abs(camera.fov - wantFov) > 0.02) {
     camera.fov += (wantFov - camera.fov) * Math.min(1, dt * 3.5);
     camera.updateProjectionMatrix();
+  }
+  if (match.phase === 'shootout' && match.so) {
+    /* behind the taker, the goal and the keeper in frame */
+    const gx = soGoalX(), dir = Math.sign(gx);
+    const spotX = gx - dir * 11;
+    camera.position.set(spotX - dir * 6.5, 3.4, 2.0);
+    camera.lookAt(gx + dir * 4.0, 0.9, 0);
+    return;
   }
   if (camMode !== camModePrev) { camModePrev = camMode; camBlendT = 0.6; }
   if (camBlendT > 0) camBlendT = Math.max(0, camBlendT - dt);
@@ -3165,10 +3196,10 @@ function togglePause() {
   match.paused = !match.paused;
   ovPause.classList.toggle('show', match.paused);
   document.getElementById('pauseSub').textContent =
-    match.phase === 'kickoff' ? 'Kick off' : (match.half === 1 ? 'First half' : 'Second half');
+    match.phase === 'kickoff' ? 'Kick off' : periodLabel();
   if (match.paused) {
     document.getElementById('pauseScore').textContent = match.scoreHome + ' - ' + match.scoreAway;
-    document.getElementById('pauseTime').textContent = clockText() + ' · ' + (match.half === 1 ? 'FIRST HALF' : 'SECOND HALF');
+    document.getElementById('pauseTime').textContent = clockText() + ' · ' + periodLabel();
   }
 }
 document.getElementById('btnPause').onclick = togglePause;
@@ -3246,8 +3277,16 @@ document.querySelectorAll('#segF button').forEach(b => b.onclick = () => {
 /* ---------------------------------------------------------
    match flow
    --------------------------------------------------------- */
+function applyMatchContext() {
+  const p = APP.pending;
+  match.knockout = !!(p && (p.where === 'ko' || p.where === 'cup'));
+  match.et = 0; match.so = null; match.soWinner = null; match.goals = [];
+  soShow(false);
+}
+
 function restartMatch() {
   match.stats = { shotsH: 0, shotsA: 0, foulsH: 0, foulsA: 0, cardsH: 0, cardsA: 0, possH: 0, possA: 0 };
+  applyMatchContext();
   for (const p of players) { p.off = false; p.yellows = 0; if (p.mesh) p.mesh.visible = true; }
   restart = null;
   match.scoreHome = 0; match.scoreAway = 0;
@@ -3387,6 +3426,7 @@ function startMatch() {
   match.phase = 'kickoff';
   match.restartTimer = 1.8;
   match.half = 1;
+  applyMatchContext();
   sideSwap = 1;
   match.clock = 0;
   resetPositions(1);
@@ -3514,7 +3554,10 @@ window.__fb = {
   get pendingOffside() { return pendingOffside; }, rainbowFlick, doTackle, hardTackle, get perf() { return perf; },
   get restart() { return restart; },
   get uiMode() { return uiMode; },
-  get controlled() { return controlled; }
+  get controlled() { return controlled; },
+  get so() { return match.so; }, soKick: (team, aim) => soKick(team, aim), get soState() { return match.so; },
+  startShootout, startExtraTime, doFullTime, get etHalf() { return ET_HALF(); }, get halfSeconds() { return HALF_SECONDS; },
+  get APP() { return APP; }
 };
 
 /* =========================================================
@@ -4085,7 +4128,7 @@ function cpSimRest(c, where, r) {
 }
 
 /* called from the full-time block */
-function compOnFullTime(hs, as) {
+function compOnFullTime(hs, as, penWinner) {
   const p = APP.pending; if (!p) return;
   APP.pending = null;
   const c = APP.comps[p.comp]; if (!c) return;
@@ -4095,7 +4138,13 @@ function compOnFullTime(hs, as) {
   else if (c.rounds && c.rounds[c.ri]) fix = c.rounds[c.ri].ties.find(t => !t.done && (t.h === APP.home || t.a === APP.home));
   if (fix) {
     fix.hs = hs; fix.as = as; fix.done = true;
-    if (hs === as) { fix.pen = Math.random() < 0.5 ? 'h' : 'a'; fix.winner = fix.pen === 'h' ? fix.h : fix.a; }
+    fix.stats = { shotsH: match.stats.shotsH, shotsA: match.stats.shotsA, possH: Math.round(match.stats.possH), possA: Math.round(match.stats.possA), cardsH: match.stats.cardsH, cardsA: match.stats.cardsA };
+    if (match.goals && match.goals.length) fix.goals = match.goals.slice();
+    if (hs === as) {
+      if (penWinner === 1 || penWinner === -1) fix.pen = penWinner === 1 ? 'h' : 'a';
+      else fix.pen = Math.random() < 0.5 ? 'h' : 'a';      // data-only ties still need a winner
+      fix.winner = fix.pen === 'h' ? fix.h : fix.a;
+    }
     else fix.winner = hs > as ? fix.h : fix.a;
   }
   cpSimRest(c, p.where, p.r);
@@ -4303,3 +4352,274 @@ if (APP.activeComp && APP.comps[APP.activeComp] && APP.comps[APP.activeComp].cha
   /* a saved competition survives a reload */
   console.log('[fb] competition resumed:', APP.activeComp);
 }
+
+/* =========================================================
+   PHASE 3: extra time and the penalty shootout
+   ========================================================= */
+const ET_HALF = () => Math.max(30, Math.round(HALF_SECONDS / 3));    // 15 minutes of the compressed clock
+const ET_TOTAL = () => HALF_SECONDS * 2 + ET_HALF() * 2;
+
+const soPanelEl = document.getElementById('soPanel');
+
+function soShow(on) {
+  if (soPanelEl) soPanelEl.classList.toggle('show', !!on);
+  document.body.classList.toggle('so-mode', !!on);   // the shootout owns the screen, not the touch pad
+}
+
+function soGoalX() { return (sideSwap || 1) * HL; }   // every kick is taken at the same goal
+
+function soTaker(team) {
+  const pool = players.filter(p => p.team === team && p.role !== 'GK' && !p.off);
+  const att = pool.filter(p => p.role === 'ATT');
+  const list = att.length ? att : pool;
+  const so = match.so;
+  const n = so ? so.kicks.filter(k => k.team === team).length : 0;
+  return list[n % Math.max(1, list.length)] || pool[0] || null;
+}
+function soKeeper(team) {
+  return players.find(p => p.team === -team && p.role === 'GK' && !p.off) || null;
+}
+function soTeamOvr(team) {
+  const t = team === 1 ? teamHomeSel : teamAwaySel;
+  return t && t.ovr ? t.ovr : 80;
+}
+
+/* one kick: the keeper commits to a side, the taker picks one, the ratings decide the rest */
+function soResolve(kickTeam, aim) {
+  const tk = match.so.taker;
+  const roleBonus = tk && tk.role === 'ATT' ? 0.045 : tk && tk.role === 'MID' ? 0 : -0.05;
+  const ovr = soTeamOvr(kickTeam), gkOvr = soTeamOvr(-kickTeam);
+  let p = 0.80 + roleBonus + (ovr - 80) * 0.006 - (gkOvr - 80) * 0.005;
+  const r = Math.random();
+  const dive = r < 0.44 ? 'left' : r < 0.88 ? 'right' : 'center';
+  if (dive === aim) p -= aim === 'center' ? 0.14 : 0.31;
+  else if (aim !== 'center') p += 0.02;
+  if (aim === 'center' && dive !== 'center') p -= 0.04;
+  p = Math.max(0.28, Math.min(0.94, p));
+  const scored = Math.random() < p;
+  return { scored: scored, dive: dive, aim: aim, kind: scored ? 'goal' : (dive === aim ? 'save' : 'miss'), p: Math.round(p * 100) };
+}
+
+function soPlace(kickTeam) {
+  const so = match.so; if (!so) return;
+  const gx = soGoalX(), dir = Math.sign(gx);
+  const spotX = gx - dir * 11;
+  restart = null; penalty = null; freeKick = null; swipeKick = null;
+  showAimCue(false);
+  ball.owner = null; ball.vel.set(0, 0, 0);
+  ball.pos.set(spotX, BALL_R, 0);
+  ball.cooldown = 6;
+  ball.lastKicker = null;
+  ballMesh.position.copy(ball.pos);
+  const tk = soTaker(kickTeam);
+  so.taker = tk;
+  if (tk) { tk.place(spotX - dir * 1.7, 0.25); tk.facing.set(dir, 0, 0); tk.kickT = 0; tk.dive = 0; }
+  const gk = soKeeper(kickTeam);
+  so.keeper = gk;
+  if (gk) { gk.place(gx + dir * 0.7, 0); gk.facing.set(-dir, 0, 0); gk.dive = 0; gk.vel.set(0, 0, 0); }
+  let i = 0;
+  for (const p of players) {
+    if (p === tk || p === gk || p.off) continue;
+    p.place(0, (i - 5) * 1.5);
+    p.facing.set(dir, 0, 0);
+    p.vel.set(0, 0, 0);
+    i++;
+  }
+  if (tk) setControlled(tk);
+}
+
+function soLaunch(res) {
+  const so = match.so;
+  const gx = soGoalX(), dir = Math.sign(gx);
+  const zSign = res.aim === 'left' ? -1 : res.aim === 'right' ? 1 : 0;
+  const aimZ = zSign * (GOAL_W / 2 - 1.1);
+  let tx, ty, tz;
+  if (res.kind === 'goal') { tx = gx + dir * 1.1; ty = res.aim === 'center' ? 1.1 : 1.55; tz = aimZ * 0.92; }
+  else if (res.kind === 'save') { tx = gx + dir * 0.55; ty = 1.0; tz = aimZ * 0.55; }
+  else { tx = gx + dir * 2.6; ty = 1.5; tz = (zSign || 1) * (GOAL_W / 2 + 1.6); }
+  so.anim = { from: ball.pos.clone(), to: new THREE.Vector3(tx, ty, tz), t: 0, dur: 0.62, res: res, zSign: zSign };
+  so.stage = 'fly';
+  if (so.taker) so.taker.kickT = 0.25;
+  if (so.keeper && zSign) { so.keeper.dive = 0.9; so.keeper.diveDir = zSign; }
+  sfx.kick(11);
+}
+
+function soBanner(res) {
+  if (res.kind === 'goal') {
+    const so = match.so;
+    const hh = so.h + (so.turn === 1 ? 1 : 0), aa = so.a + (so.turn === -1 ? 1 : 0);
+    showBanner('GOAL', 'penalties ' + hh + ' - ' + aa);
+    sfx.goal();
+  }
+  else if (res.kind === 'save') { showBanner('SAVED', 'the keeper guessed right'); sfx.whistle(); }
+  else { showBanner('MISSED', 'wide of the post'); sfx.whistle(); }
+}
+
+function soKick(team, aim) {
+  const so = match.so; if (!so) return;
+  so.turn = team;
+  const res = soResolve(team, aim);
+  so.pending = res;
+  soLaunch(res);
+  soAimShow(false);
+  if (soMsgEl) soMsgEl.textContent = 'PENALTY TAKEN';
+}
+
+function soWinner() {
+  const so = match.so;
+  const hR = Math.max(0, 5 - so.hTaken), aR = Math.max(0, 5 - so.aTaken);
+  if (so.hTaken < 5 || so.aTaken < 5) {
+    if (so.h > so.a + aR) return 1;
+    if (so.a > so.h + hR) return -1;
+  }
+  if (so.hTaken >= 5 && so.hTaken === so.aTaken && so.h !== so.a) return so.h > so.a ? 1 : -1;
+  return 0;
+}
+
+function soAfterKick() {
+  const so = match.so; if (!so) return;
+  const res = so.pending; if (!res) return;
+  const team = so.turn;
+  so.kicks.push({ team: team, aim: res.aim, dive: res.dive, scored: res.scored });
+  if (team === 1) { so.hTaken++; if (res.scored) so.h++; } else { so.aTaken++; if (res.scored) so.a++; }
+  so.pending = null;
+  soRender();
+  const w = soWinner();
+  if (w) {
+    so.stage = 'done';
+    match.soWinner = w;
+    soShow(false);
+    doFullTime();
+    return;
+  }
+  so.turn = team === 1 ? -1 : 1;
+  so.stage = 'aim';
+  so.t = team === 1 ? 1.5 : 0.9;
+  soPlace(so.turn);
+  soRender();
+  soAimShow(so.turn === 1);
+  if (soMsgEl) soMsgEl.textContent = so.turn === 1 ? 'PICK YOUR CORNER' : 'OPPONENT TO KICK';
+}
+
+function updateShootout(dt) {
+  const so = match.so; if (!so) return;
+  if (so.stage === 'aim') {
+    so.t -= dt;
+    if (so.turn === -1 && so.t <= 0) {
+      const r = Math.random();
+      soKick(-1, r < 0.44 ? 'left' : r < 0.86 ? 'right' : 'center');
+    } else if (so.turn === 1 && so.t <= -12) {
+      soKick(1, 'center');       // he never picked: take it anyway so the shootout cannot stall
+    }
+  } else if (so.stage === 'fly') {
+    const a = so.anim; a.t += dt;
+    const k = Math.min(1, a.t / a.dur);
+    ball.pos.lerpVectors(a.from, a.to, k);
+    ball.pos.y = a.from.y + (a.to.y - a.from.y) * k + Math.sin(k * Math.PI) * 0.28;
+    ballMesh.position.copy(ball.pos);
+    const gk = so.keeper;
+    if (gk && a.zSign) {
+      const gx = soGoalX(), dir = Math.sign(gx);
+      const reach = Math.min(1, k * 1.6) * (a.res.kind === 'save' ? 1.7 : 2.3);
+      gk.place(gx + dir * 0.6, a.zSign * reach);
+    }
+    if (k >= 1) { so.stage = 'hold'; so.t = 1.0; soBanner(a.res); }
+  } else if (so.stage === 'hold') {
+    so.t -= dt;
+    if (so.t <= 0) soAfterKick();
+  }
+}
+
+function startShootout() {
+  match.phase = 'shootout';
+  match.so = { kicks: [], h: 0, a: 0, hTaken: 0, aTaken: 0, turn: 1, t: 1.6, stage: 'aim', pending: null, anim: null, taker: null, keeper: null };
+  soPlace(1);
+  soRender();
+  soShow(true);
+  soAimShow(true);
+  if (soMsgEl) soMsgEl.textContent = 'PICK YOUR CORNER';
+  showBanner('PENALTY SHOOTOUT', 'five kicks each');
+  sfx.whistle();
+}
+
+function startExtraTime() {
+  match.et = 1; match.half = 3;
+  match.phase = 'kickoff';
+  match.restartTimer = 1.9;
+  resetPositions(1);
+  match.started = true;
+  showBanner('EXTRA TIME', 'two periods of 15 minutes');
+  sfx.whistle();
+}
+
+function startEtBreak() {
+  match.et = 2; match.half = 4;
+  match.phase = 'kickoff';
+  match.restartTimer = 1.9;
+  resetPositions(-1);
+  match.started = true;
+  showBanner('EXTRA TIME', 'second period');
+  sfx.whistle();
+}
+
+function doFullTime() {
+  match.phase = 'fulltime';
+  const label = match.soWinner ? 'PENALTIES' : (match.et ? 'AFTER EXTRA TIME' : 'FULL TIME');
+  fillMatchCard('full', label, clockText());
+  const fs = document.getElementById('fullStats');
+  if (fs) fs.innerHTML = statsHtml();
+  const so = match.so;
+  const d = match.scoreHome - match.scoreAway;
+  let line;
+  if (match.soWinner && so) {
+    line = teamName(match.soWinner) + ' win ' + Math.max(so.h, so.a) + '-' + Math.min(so.h, so.a) + ' on penalties.';
+  } else {
+    line = d === 0 ? 'A draw.' : (d > 0 ? teamName(1) + ' win.' : teamName(-1) + ' win.');
+  }
+  const fl = document.getElementById('fullLine');
+  if (fl) fl.textContent = line;
+  document.getElementById('ovFull').classList.add('show');
+  soShow(false);
+  compOnFullTime(match.scoreHome, match.scoreAway, match.soWinner);
+  sfx.whistle();
+}
+
+/* ---------------- shootout panel ---------------- */
+const soMsgEl = document.getElementById('soMsg');
+const soBtnsEl = document.getElementById('soBtns');
+
+function soAimShow(on) {
+  if (soBtnsEl) soBtnsEl.style.display = on ? 'flex' : 'none';
+}
+
+function soDots(list, taken) {
+  const n = Math.max(5, taken);
+  let out = '';
+  for (let i = 0; i < n; i++) {
+    const k = list[i];
+    out += '<i class="' + (k ? (k.scored ? 'in' : 'out') : 'idle') + '">' + (k ? (k.scored ? '\u25CF' : '\u00D7') : '\u00B7') + '</i>';
+  }
+  return out;
+}
+
+function soRender() {
+  const so = match.so; if (!so) return;
+  const set = (id, v) => { const e = document.getElementById(id); if (e) e.textContent = v; };
+  set('soNameH', teamHomeSel.name);
+  set('soNameA', teamAwaySel.name);
+  set('soTally', so.h + ' - ' + so.a);
+  const dh = document.getElementById('soDotsH'), da = document.getElementById('soDotsA');
+  if (dh) dh.innerHTML = soDots(so.kicks.filter(k => k.team === 1), so.hTaken);
+  if (da) da.innerHTML = soDots(so.kicks.filter(k => k.team === -1), so.aTaken);
+}
+
+if (soBtnsEl) {
+  soBtnsEl.querySelectorAll('[data-aim]').forEach(b => {
+    b.onclick = () => {
+      const so = match.so;
+      if (!so || so.stage !== 'aim' || so.turn !== 1) return;
+      soKick(1, b.getAttribute('data-aim'));
+    };
+  });
+}
+if (soPanelEl) soPanelEl.classList.remove('show');

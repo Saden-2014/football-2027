@@ -556,6 +556,18 @@
   <button class="btn" id="btnCreditsBack">BACK</button>
 </div></div>
 
+<!-- ================= penalty shootout ================= -->
+<div id="soPanel" class="soPanel">
+  <div class="soHead"><span id="soNameH">HOME</span><b id="soTally">0 - 0</b><span id="soNameA">AWAY</span></div>
+  <div class="soDots"><span id="soDotsH"></span><span id="soDotsA"></span></div>
+  <div class="soMsg" id="soMsg">PICK YOUR CORNER</div>
+  <div class="soBtns" id="soBtns">
+    <button class="soBtn" data-aim="left">LEFT</button>
+    <button class="soBtn" data-aim="center">CENTRE</button>
+    <button class="soBtn" data-aim="right">RIGHT</button>
+  </div>
+</div>
+
 <!-- ================= pause ================= -->
 <div class="overlay" id="ovPause"><div class="card">
   <h1>PAUSED</h1>
@@ -583,7 +595,7 @@
 </div></div>
 
 <div class="overlay" id="ovFull"><div class="card matchcard">
-  <div class="mhead"><span class="mperiod">FULL TIME</span><span class="mclock" id="fullClock">90:00</span></div>
+  <div class="mhead"><span class="mperiod" id="fullPeriod">FULL TIME</span><span class="mclock" id="fullClock">90:00</span></div>
   <div class="mscore">
     <div class="mteam"><i class="mcrest" id="fullCrestH"></i><b id="fullNameH">ALEXANDRIA</b><small>HOME</small></div>
     <div class="mnum" id="fullScore">0 - 0</div>
@@ -830,6 +842,22 @@ document.addEventListener('pointerdown', function (e) {
   .ap-pvside h3{font-size:12px}
   .ap-pvmeta .big{font-size:17px}
 }
+
+/* ---- penalty shootout panel ---- */
+.soPanel{position:fixed;left:50%;bottom:12px;transform:translateX(-50%);width:min(560px,94vw);background:rgba(8,20,34,.93);border:1px solid rgba(120,190,255,.35);border-radius:14px;padding:8px 12px 10px;display:none;z-index:60;box-shadow:0 12px 30px rgba(0,0,0,.45)}
+.soPanel.show{display:block}
+.soHead{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:9px;letter-spacing:.08em;color:#b9d6f5;text-transform:uppercase}
+.soHead b{font-size:20px;color:#fff;letter-spacing:0}
+.soDots{display:flex;justify-content:space-between;gap:10px;margin-top:5px}
+.soDots span{display:flex;gap:4px}
+.soDots i{font-style:normal;font-size:11px;line-height:1;width:14px;height:14px;display:flex;align-items:center;justify-content:center;border-radius:50%;background:rgba(255,255,255,.08);color:#8fb0d0}
+.soDots i.in{background:#28d17c;color:#06210f}
+.soDots i.out{background:#ff6a5e;color:#2a0a06}
+.soMsg{text-align:center;font-size:9px;letter-spacing:.12em;color:#ffd24a;margin-top:6px;text-transform:uppercase}
+.soBtns{display:flex;gap:6px;margin-top:6px}
+.soBtn{flex:1;padding:9px 6px;font-size:10px;font-weight:700;letter-spacing:.08em;border-radius:9px;border:1px solid rgba(120,190,255,.45);background:rgba(30,70,120,.75);color:#eaf4ff}
+.soBtn:active{background:#ffd24a;color:#0b1a2c}
+body.so-mode #buttons,body.so-mode #stick,body.so-mode #stickzone,body.so-mode #stickhint,body.so-mode #modechip,body.so-mode #ctlstrip{opacity:0;pointer-events:none}
 </style>
 
 <!-- ================= app shell: main menu, modes, teams, setup, preview ================= -->
