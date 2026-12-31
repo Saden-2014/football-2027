@@ -1,0 +1,2884 @@
+import * as THREE from './three.module.js';
+
+/* =========================================================
+   FOOTBALL 2027 — browser football match
+   Pitch 105 x 68 m. Home (blue) attacks +x, away (white) attacks -x.
+   ========================================================= */
+
+const PITCH_L = 105, PITCH_W = 68;
+const HL = PITCH_L / 2, HW = PITCH_W / 2;
+const GOAL_W = 7.32, GOAL_H = 2.44, POST_R = 0.06;
+let sideSwap = 1;                       // 1 first half, -1 second half: teams change ends
+const side = (t) => t * sideSwap;        // which way a team attacks
+const BALL_R = 0.22;
+const ROLL_DECEL = 2.6;   // m/s^2 rolling resistance on grass
+let HALF_SECONDS = 180;            // seconds a half, from settings
+const GRAVITY = 9.81;
+
+const SETTINGS = {
+  quality: 'high',
+  camera: 'follow',
+  sound: true,
+  volume: 0.55,
+  touch: 'auto',
+  fps: false,
+  difficulty: 'pro',
+  scale: 1,
+  half: 180
+};
+
+/* saved locally so the setup survives a reload */
+const STORE_KEY = 'fb2027.settings';
+function loadSettings() {
+  try {
+    const s = JSON.parse(localStorage.getItem(STORE_KEY) || '{}');
+    for (const k in SETTINGS) if (s[k] !== undefined) SETTINGS[k] = s[k];
+  } catch (e) {}
+}
+function saveSettings() {
+  try { localStorage.setItem(STORE_KEY, JSON.stringify(SETTINGS)); } catch (e) {}
+}
+loadSettings();
+
+/* difficulty changes how the AI actually behaves, not just a label */
+const DIFFICULTY = {
+  beginner: { name: 'Beginner',    press: 0.72, tackle: 0.55, shootRange: 22, keeper: 0.55, speed: 0.90, error: 1.9 },
+  amateur:  { name: 'Amateur',     press: 0.86, tackle: 0.66, shootRange: 24, keeper: 0.78, speed: 0.95, error: 1.5 },
+  pro:      { name: 'Pro',         press: 1.00, tackle: 0.78, shootRange: 26, keeper: 1.00, speed: 1.00, error: 1.15 },
+  world:    { name: 'World Class', press: 1.18, tackle: 0.88, shootRange: 30, keeper: 1.18, speed: 1.06, error: 0.8 }
+};
+let DIFF = DIFFICULTY[SETTINGS.difficulty] || DIFFICULTY.pro;
+function applyDifficulty() {
+  DIFF = DIFFICULTY[SETTINGS.difficulty] || DIFFICULTY.pro;
+  HALF_SECONDS = SETTINGS.half || 180;
+}
+applyDifficulty();
+
+/* what the app is showing right now: menu | intro | match */
+const app = { screen: 'menu', introT: 0, returnTo: null };
+let menuT = 0;
+
+/* cinematic camera shots used by the menu and the pre-match introduction */
+const INTRO_SHOTS = [
+  { pos: [0, 168, 16],   look: [0, 0, 0],     dur: 1.4 },   // the whole bowl from above the roof
+  { pos: [-104, 56, 74], look: [-24, 2, 0],   dur: 1.3 },   // down at the home end
+  { pos: [96, 50, -66],  look: [22, 2, 0],    dur: 1.3 },   // across to the away end
+  { pos: [0, 32, 34],    look: [0, 1, -2],    dur: 1.1 }    // settle behind the halfway line
+];
+const INTRO_TOTAL = INTRO_SHOTS.reduce((a, s) => a + s.dur, 0);
+
+function cinematicCamera(dt) {
+  let pos, look;
+  if (app.screen === 'menu') {
+    const a = menuT * 0.05;
+    const wide = window.innerWidth / window.innerHeight > 1.9;   // phone held sideways
+    const d = wide ? 158 : 190;
+    const el = wide ? 0.96 : 0.99;
+    pos = new THREE.Vector3(Math.cos(a) * d * Math.cos(el), d * Math.sin(el) + Math.sin(menuT * 0.21) * 4, Math.sin(a) * d * Math.cos(el));
+    look = new THREE.Vector3(0, wide ? 2 : 2, 0);
+  } else {
+    let t = app.introT, i = 0;
+    while (i < INTRO_SHOTS.length - 1 && t > INTRO_SHOTS[i].dur) { t -= INTRO_SHOTS[i].dur; i++; }
+    const s = INTRO_SHOTS[i], n = INTRO_SHOTS[Math.min(i + 1, INTRO_SHOTS.length - 1)];
+    const f = Math.min(1, t / s.dur), e = f * f * (3 - 2 * f);
+    pos = new THREE.Vector3().fromArray(s.pos).lerp(new THREE.Vector3().fromArray(n.pos), e * 0.9);
+    look = new THREE.Vector3().fromArray(s.look).lerp(new THREE.Vector3().fromArray(n.look), e);
+  }
+  const k = 1 - Math.pow(0.004, dt);
+  camPos.lerp(pos, k); camLook.lerp(look, k);
+  camera.position.copy(camPos);
+  camera.lookAt(camLook);
+  sun.position.set(camPos.x + 40, 70, 40);
+  sunTarget.position.set(ball.pos.x, 0, ball.pos.z);
+}
+
+/* ---------------------------------------------------------
+   renderer / scene / camera
+   --------------------------------------------------------- */
+const container = document.getElementById('game');
+const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.12;
+container.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x081226);
+scene.fog = new THREE.Fog(0x0b1a33, 95, 430);
+
+const camera = new THREE.PerspectiveCamera(48, window.innerWidth / window.innerHeight, 0.5, 600);
+camera.position.set(0, 34, 62);
+
+const hemi = new THREE.HemisphereLight(0xd6e8ff, 0x24402c, 1.15);
+scene.add(hemi);
+
+const fill = new THREE.DirectionalLight(0x9fc4ff, 0.7);   // cool rim from the far side
+fill.position.set(-60, 44, -50);
+scene.add(fill);
+
+const sun = new THREE.DirectionalLight(0xfff6e8, 2.75);
+sun.position.set(48, 70, 42);
+sun.castShadow = true;
+sun.shadow.mapSize.set(1024, 1024);
+sun.shadow.camera.left = -46; sun.shadow.camera.right = 46;
+sun.shadow.camera.top = 40; sun.shadow.camera.bottom = -40;
+sun.shadow.camera.near = 1; sun.shadow.camera.far = 220;
+sun.shadow.bias = -0.0012;
+scene.add(sun);
+const sunTarget = new THREE.Object3D();
+scene.add(sunTarget);
+sun.target = sunTarget;
+
+/* floodlight glows */
+for (let i = 0; i < 4; i++) {
+  const g = new THREE.PointLight(0xdfeaff, 0.55, 190, 2);
+  g.position.set(i < 2 ? -70 : 70, 46, i % 2 ? -52 : 52);
+  scene.add(g);
+}
+
+/* ---------------------------------------------------------
+   pitch texture (stripes + markings drawn on a canvas)
+   --------------------------------------------------------- */
+function makePitchTexture() {
+  const S = 12;                                   // px per metre
+  const c = document.createElement('canvas');
+  c.width = PITCH_L * S; c.height = PITCH_W * S;
+  const x = c.getContext('2d');
+  const W = c.width, H = c.height;
+
+  // mowing stripes
+  const bands = 26;
+  for (let i = 0; i < bands; i++) {
+    x.fillStyle = i % 2 ? '#2a7137' : '#3a8f4a';
+    x.fillRect(i * W / bands, 0, W / bands + 1, H);
+  }
+  // subtle wear
+  const grd = x.createRadialGradient(W / 2, H / 2, 40, W / 2, H / 2, W * 0.62);
+  grd.addColorStop(0, 'rgba(255,255,255,0.05)');
+  grd.addColorStop(1, 'rgba(0,0,0,0.16)');
+  x.fillStyle = grd; x.fillRect(0, 0, W, H);
+
+  /* fine grain + a couple of worn patches so the grass is not a flat fill */
+  const img = x.getImageData(0, 0, W, H), dd = img.data;
+  for (let i = 0; i < dd.length; i += 4) {
+    const n = (Math.random() - 0.5) * 20;
+    dd[i] = Math.max(0, Math.min(255, dd[i] + n * 0.8));
+    dd[i + 1] = Math.max(0, Math.min(255, dd[i + 1] + n * 1.15));
+    dd[i + 2] = Math.max(0, Math.min(255, dd[i + 2] + n * 0.6));
+  }
+  x.putImageData(img, 0, 0);
+  x.globalAlpha = 0.10;
+  for (let i = 0; i < 26; i++) {
+    const wx = Math.random() * W, wy = Math.random() * H, wr = 30 + Math.random() * 90;
+    const wg = x.createRadialGradient(wx, wy, 0, wx, wy, wr);
+    wg.addColorStop(0, i % 2 ? '#7a5f2a' : '#2c5c30'); wg.addColorStop(1, 'rgba(0,0,0,0)');
+    x.fillStyle = wg; x.beginPath(); x.arc(wx, wy, wr, 0, Math.PI * 2); x.fill();
+  }
+  x.globalAlpha = 1;
+
+  // markings
+  x.strokeStyle = 'rgba(245,250,255,0.93)';
+  x.lineWidth = 0.14 * S;
+  const m = (mx, my) => [mx * S, my * S];
+  const rect = (x0, y0, w, h) => { const [a, b] = m(x0, y0); x.strokeRect(a, b, w * S, h * S); };
+
+  // touchlines
+  const pad = 0.6;
+  rect(pad, pad, PITCH_L - pad * 2, PITCH_W - pad * 2);
+  // halfway
+  const [cx, cy] = m(HL, HW);
+  x.beginPath(); x.moveTo(cx, pad * S); x.lineTo(cx, H - pad * S); x.stroke();
+  // centre circle + spot
+  x.beginPath(); x.arc(cx, cy, 9.15 * S, 0, Math.PI * 2); x.stroke();
+  x.beginPath(); x.arc(cx, cy, 0.22 * S, 0, Math.PI * 2); x.fillStyle = 'rgba(245,250,255,.93)'; x.fill();
+  // penalty + goal areas both ends
+  const boxD = 16.5, boxW = 40.32, gaD = 5.5, gaW = 18.32;
+  rect(pad, HW - boxW / 2, boxD, boxW);
+  rect(pad, HW - gaW / 2, gaD, gaW);
+  rect(PITCH_L - pad - boxD, HW - boxW / 2, boxD, boxW);
+  rect(PITCH_L - pad - gaD, HW - gaW / 2, gaD, gaW);
+  // penalty spots + arcs
+  x.beginPath(); x.arc((pad + 11) * S, cy, 0.22 * S, 0, Math.PI * 2); x.fill();
+  x.beginPath(); x.arc((PITCH_L - pad - 11) * S, cy, 0.22 * S, 0, Math.PI * 2); x.fill();
+  x.beginPath(); x.arc((pad + 11) * S, cy, 9.15 * S, -Math.PI / 2.6, Math.PI / 2.6); x.stroke();
+  x.beginPath(); x.arc((PITCH_L - pad - 11) * S, cy, 9.15 * S, Math.PI - Math.PI / 2.6, Math.PI + Math.PI / 2.6); x.stroke();
+  // corner arcs
+  const ca = 1 * S;
+  [[pad * S, pad * S, 0, Math.PI / 2], [W - pad * S, pad * S, Math.PI / 2, Math.PI],
+   [pad * S, H - pad * S, -Math.PI / 2, 0], [W - pad * S, H - pad * S, Math.PI, Math.PI * 1.5]]
+    .forEach(([px, py, a0, a1]) => { x.beginPath(); x.arc(px, py, ca, a0, a1); x.stroke(); });
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.anisotropy = 4;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+const pitch = new THREE.Mesh(
+  new THREE.PlaneGeometry(PITCH_L, PITCH_W),
+  new THREE.MeshLambertMaterial({ map: makePitchTexture(), emissive: 0x0d2414, emissiveIntensity: 0.55 })
+);
+pitch.rotation.x = -Math.PI / 2;
+pitch.receiveShadow = true;
+scene.add(pitch);
+
+/* grass run-off behind each goal so the nets sit on grass, not on the dark surround */
+for (const s of [1, -1]) {
+  const apron = new THREE.Mesh(
+    new THREE.PlaneGeometry(12, PITCH_W + 10),
+    new THREE.MeshLambertMaterial({ color: 0x3d7f45 })
+  );
+  apron.rotation.x = -Math.PI / 2;
+  apron.position.set(s * (HL + 6), -0.02, 0);
+  apron.receiveShadow = true;
+  scene.add(apron);
+}
+
+/* surrounding ground */
+const ground = new THREE.Mesh(
+  new THREE.PlaneGeometry(320, 240),
+  new THREE.MeshLambertMaterial({ color: 0x14243d })
+);
+ground.rotation.x = -Math.PI / 2;
+ground.position.y = -0.05;
+scene.add(ground);
+
+/* ---------------------------------------------------------
+   stands, crowd, LED boards, floodlight towers
+   --------------------------------------------------------- */
+function makeCrowdTexture() {
+  const c = document.createElement('canvas');
+  c.width = 512; c.height = 256;
+  crowdCanvas = c;
+  const tex = new THREE.CanvasTexture(c);
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(1, 1);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+/* the crowd is drawn on a canvas that we repaint a few times a second, so the
+   stands move instead of being a photograph. Dots are generated once. */
+let crowdCanvas = null;
+let crowdDots = null;
+const CROWD_COLS = ['#8ab8f0', '#b8d8ff', '#5f8cc4', '#e2eeff', '#79a8e0', '#ffffff', '#4a6f9e', '#ffffff',
+                    '#e06868', '#ffd97a', '#68d0a0', '#9a8ff0', '#f4a8c8', '#ffe08a', '#ffffff', '#9cc6f6'];
+
+function initCrowdDots(count) {
+  crowdDots = [];
+  for (let i = 0; i < count; i++) {
+    crowdDots.push({
+      x: Math.random() * 512,
+      y: Math.round(Math.random() * 28) * 9 + 1,
+      c: CROWD_COLS[(Math.random() * CROWD_COLS.length) | 0],
+      ph: Math.random() * Math.PI * 2,
+      amp: 0.8 + Math.random() * 1.6
+    });
+  }
+}
+
+let crowdPatches = null;
+function initCrowdPatches() {
+  crowdPatches = [];
+  const tones = ['rgba(60,120,220,.34)', 'rgba(235,242,255,.30)', 'rgba(200,60,60,.28)',
+                 'rgba(250,200,70,.24)', 'rgba(40,160,110,.24)', 'rgba(120,90,200,.24)'];
+  for (let i = 0; i < 26; i++) {
+    crowdPatches.push({
+      x: Math.random() * 512, y: Math.random() * 256,
+      w: 30 + Math.random() * 90, h: 30 + Math.random() * 120,
+      c: tones[(Math.random() * tones.length) | 0]
+    });
+  }
+}
+
+function drawCrowd(phase) {
+  if (!crowdCanvas || !crowdDots) return;
+  if (!crowdPatches) initCrowdPatches();
+  const x = crowdCanvas.getContext('2d');
+  x.fillStyle = '#152238'; x.fillRect(0, 0, 512, 256);
+  for (const p2 of crowdPatches) { x.fillStyle = p2.c; x.fillRect(p2.x, p2.y, p2.w, p2.h); }
+  x.fillStyle = 'rgba(6,14,28,.45)';
+  for (let y = 0; y < 256; y += 9) x.fillRect(0, y, 512, 3);
+  for (let i = 0; i < crowdDots.length; i++) {
+    const d = crowdDots[i];
+    const dx = Math.sin(phase * 1.7 + d.ph) * d.amp;
+    const dy = Math.cos(phase * 1.2 + d.ph) * 0.9;
+    x.fillStyle = d.c;
+    x.fillRect(d.x + dx, d.y + dy, 5.0, 7.4);
+  }
+  // knock the contrast down so the crowd reads as a mass of people, not confetti
+  x.fillStyle = 'rgba(7,15,30,.34)';
+  x.fillRect(0, 0, 512, 256);
+  crowdTex.needsUpdate = true;
+}
+
+function makeLedTexture(text) {
+  const c = document.createElement('canvas');
+  c.width = 1024; c.height = 64;
+  const x = c.getContext('2d');
+  x.fillStyle = '#0a2f8f'; x.fillRect(0, 0, 1024, 64);
+  x.fillStyle = '#0f47d0'; x.fillRect(0, 0, 1024, 26);
+  x.font = 'bold 30px Arial';
+  x.textAlign = 'center'; x.textBaseline = 'middle';
+  x.fillStyle = '#eaf3ff';
+  x.fillText(text, 512, 34);
+  const tex = new THREE.CanvasTexture(c);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.repeat.set(4, 1);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+function makeBannerTexture() {
+  const c = document.createElement('canvas'); c.width = 1024; c.height = 128;
+  const x = c.getContext('2d');
+  x.fillStyle = '#0b1a33'; x.fillRect(0, 0, 1024, 128);
+  const words = ['ALEX', 'NILE UTD', 'NIGHT CUP', 'FOOTBALL 2027'];
+  x.font = 'bold 44px Arial'; x.textAlign = 'center'; x.textBaseline = 'middle';
+  for (let i = 0; i < 4; i++) { x.fillStyle = i % 2 ? '#8fc0ff' : '#e8f1ff'; x.fillText(words[i], 128 + i * 256, 66); }
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
+  t.wrapS = THREE.RepeatWrapping; t.repeat.set(2, 1);
+  return t;
+}
+
+function makeScreenTexture() {
+  const c = document.createElement('canvas'); c.width = 512; c.height = 256;
+  const x = c.getContext('2d');
+  const g = x.createLinearGradient(0, 0, 0, 256);
+  g.addColorStop(0, '#123a86'); g.addColorStop(1, '#061331');
+  x.fillStyle = g; x.fillRect(0, 0, 512, 256);
+  x.fillStyle = 'rgba(120,180,255,.25)';
+  for (let i = 0; i < 512; i += 8) x.fillRect(0, i, 512, 2);
+  x.fillStyle = '#9cc8ff'; x.font = 'bold 52px Arial'; x.textAlign = 'center';
+  x.fillText('FOOTBALL', 256, 104);
+  x.fillStyle = '#ffffff'; x.font = 'bold 92px Arial';
+  x.fillText('2027', 256, 196);
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+
+const crowdTex = makeCrowdTexture();
+const ledTex = makeLedTexture('FOOTBALL 2027   \u2022   PLAY TOGETHER   \u2022   DREAM BIG');
+const bannerTex = makeBannerTexture();
+const screenTex = makeScreenTexture();
+initCrowdDots(3800);
+drawCrowd(0);
+
+/* ---------------------------------------------------------
+   stadium: one curved bowl built as a ring of bands
+   --------------------------------------------------------- */
+let bowlCrowdMat = null;
+
+function buildBowl() {
+  const a0 = HL + 13, b0 = HW + 13;     // front of the stand
+  const a1 = a0 + 23, b1 = b0 + 23;     // back of the seating
+  const N = 108;
+  const POW = 3.4;                       // superellipse: a rounded rectangle
+
+  const se = (th, A, B) => {
+    const c = Math.cos(th), sn = Math.sin(th);
+    const x = A * Math.sign(c) * Math.pow(Math.abs(c), 2 / POW);
+    const z = B * Math.sign(sn) * Math.pow(Math.abs(sn), 2 / POW);
+    return [x, z];
+  };
+  const ring = (A, B, y) => {
+    const out = [];
+    for (let i = 0; i <= N; i++) {
+      const th = i / N * Math.PI * 2;
+      const [x, z] = se(th, A, B);
+      out.push(new THREE.Vector3(x, y, z));
+    }
+    return out;
+  };
+  function strip(A, B, uScale, v0, v1) {
+    const pos = [], uv = [], idx = [];
+    let len = 0;
+    for (let i = 0; i <= N; i++) {
+      if (i > 0) len += A[i].distanceTo(A[i - 1]);
+      const u = len / uScale;
+      pos.push(A[i].x, A[i].y, A[i].z, B[i].x, B[i].y, B[i].z);
+      uv.push(u, v0, u, v1);
+    }
+    for (let i = 0; i < N; i++) {
+      const q = i * 2;
+      idx.push(q, q + 1, q + 2, q + 1, q + 3, q + 2);
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+    g.setIndex(idx);
+    g.computeVertexNormals();
+    return g;
+  }
+
+  bowlCrowdMat = new THREE.MeshLambertMaterial({ map: crowdTex, emissive: 0x3b5f92, emissiveIntensity: 0.95, side: THREE.DoubleSide });
+  const darkMat = new THREE.MeshLambertMaterial({ color: 0x0c1a2e, side: THREE.DoubleSide });
+  const roofMat = new THREE.MeshLambertMaterial({ color: 0x0a1526, side: THREE.DoubleSide });
+  const ledMat = new THREE.MeshBasicMaterial({ map: ledTex, side: THREE.DoubleSide });
+
+  const base = ring(a0, b0, 0);
+  const frontTop = ring(a0, b0, 3.0);
+  const seatTop = ring(a1, b1, 26.0);
+  const backTop = ring(a1, b1, 29.0);
+  const roofIn = ring(a0 - 4, b0 - 4, 30.4);
+  const ledLow = ring(a0 - 0.7, b0 - 0.7, 0.35);
+  const ledHigh = ring(a0 - 0.7, b0 - 0.7, 1.45);
+
+  scene.add(new THREE.Mesh(strip(frontTop, seatTop, 26, 0, 1), bowlCrowdMat));   // the rake
+  scene.add(new THREE.Mesh(strip(base, frontTop, 12, 0, 1), darkMat));          // front wall
+  scene.add(new THREE.Mesh(strip(seatTop, backTop, 12, 0, 1), darkMat));        // back wall
+  scene.add(new THREE.Mesh(strip(backTop, roofIn, 12, 0, 1), roofMat));         // roof
+  scene.add(new THREE.Mesh(strip(ledLow, ledHigh, 16, 0, 1), ledMat));          // LED ring
+
+  /* a second, set back tier so the bowl has some depth */
+  const tier2In = ring(a0 + 14, b0 + 14, 29.4);
+  const tier2Out = ring(a1 + 13, b1 + 13, 38.5);
+  scene.add(new THREE.Mesh(strip(tier2In, tier2Out, 26, 0, 1), bowlCrowdMat));
+
+  const walkIn = ring(a1 - 1, b1 - 1, 26.4);
+  const walkOut = ring(a1 + 1, b1 + 1, 26.4);
+  scene.add(new THREE.Mesh(strip(walkIn, walkOut, 12, 0, 1), new THREE.MeshLambertMaterial({ color: 0x1b3352, side: THREE.DoubleSide })));
+
+  /* big screens above each end, hung off the roof */
+  const screenMat = new THREE.MeshBasicMaterial({ map: screenTex, side: THREE.DoubleSide });
+  for (const s2 of [-1, 1]) {
+    const sc = new THREE.Mesh(new THREE.PlaneGeometry(26, 13), screenMat);
+    sc.position.set(s2 * (a0 + 3), 27.0, 0);
+    sc.rotation.y = s2 > 0 ? -Math.PI / 2 : Math.PI / 2;
+    scene.add(sc);
+  }
+
+  /* tunnel mouth in the front wall */
+  const tunnel = new THREE.Mesh(new THREE.BoxGeometry(7, 4.2, 1.6), new THREE.MeshBasicMaterial({ color: 0x02060e }));
+  tunnel.position.set(0, 2.1, -(b0 + 0.4)); scene.add(tunnel);
+
+  /* dugouts in front of the far touchline */
+  for (const s2 of [-1, 1]) {
+    const bench = new THREE.Mesh(new THREE.BoxGeometry(9, 0.55, 1.7), new THREE.MeshLambertMaterial({ color: 0x1c2f4c }));
+    bench.position.set(s2 * 18, 0.58, -(HW + 4.2)); scene.add(bench);
+    const canopy = new THREE.Mesh(new THREE.BoxGeometry(9.6, 0.22, 2.3), new THREE.MeshLambertMaterial({ color: 0x2f568f, transparent: true, opacity: 0.92 }));
+    canopy.position.set(s2 * 18, 2.5, -(HW + 4.2)); scene.add(canopy);
+    for (const px of [-4.4, 4.4]) {
+      const post = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 2.5, 6), new THREE.MeshLambertMaterial({ color: 0x9fb8d8 }));
+      post.position.set(s2 * 18 + px, 1.25, -(HW + 4.2)); scene.add(post);
+    }
+  }
+
+  /* corner flags */
+  const poleMat = new THREE.MeshLambertMaterial({ color: 0xf2f6ff });
+  const flagMat = new THREE.MeshLambertMaterial({ color: 0xffd45e, side: THREE.DoubleSide, emissive: 0x6a4a00, emissiveIntensity: 0.4 });
+  for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
+    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, 1.55, 6), poleMat);
+    pole.position.set(sx * (HL - 0.5), 0.78, sz * (HW - 0.5)); scene.add(pole);
+    const flag = new THREE.Mesh(new THREE.PlaneGeometry(0.6, 0.38), flagMat);
+    flag.position.set(sx * (HL - 0.5) + 0.3, 1.34, sz * (HW - 0.5)); scene.add(flag);
+  }
+
+  /* floodlight towers at the four corners */
+  const poleMat2 = new THREE.MeshLambertMaterial({ color: 0x2b3d57 });
+  const lampMat = new THREE.MeshBasicMaterial({ color: 0xf6faff });
+  for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
+    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.6, 0.95, 52, 8), poleMat2);
+    pole.position.set(sx * (a1 + 12), 30, sz * (b1 + 12)); scene.add(pole);
+    const lamp = new THREE.Mesh(new THREE.BoxGeometry(11, 3.6, 0.6), lampMat);
+    lamp.position.set(sx * (a1 + 12), 60, sz * (b1 + 12)); lamp.lookAt(0, 0, 0); scene.add(lamp);
+  }
+}
+buildBowl();
+
+/* goals: 7.32 x 2.44 m, posts on the goal line, net with depth */
+const goalNets = [];
+function makeNetTexture() {
+  const c = document.createElement('canvas'); c.width = c.height = 128;
+  const x = c.getContext('2d');
+  x.clearRect(0, 0, 128, 128);
+  x.strokeStyle = 'rgba(255,255,255,1)'; x.lineWidth = 3.0;
+  for (let i = 0; i <= 128; i += 16) {
+    x.beginPath(); x.moveTo(i, 0); x.lineTo(i, 128); x.stroke();
+    x.beginPath(); x.moveTo(0, i); x.lineTo(128, i); x.stroke();
+  }
+  const t = new THREE.CanvasTexture(c);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.anisotropy = 8;
+  return t;
+}
+const netTexture = makeNetTexture();
+
+function buildGoal(side) {
+  const g = new THREE.Group();
+  const postMat = new THREE.MeshLambertMaterial({ color: 0xffffff, emissive: 0xf2f8ff, emissiveIntensity: 0.8 });
+  const frameMat = new THREE.MeshLambertMaterial({ color: 0xe8eef8 });
+  const R = 0.115, D = 2.3;
+  const H = GOAL_H, HWd = GOAL_W / 2, backY = H * 0.6;
+  const cyl = (len, r, mat) => new THREE.Mesh(new THREE.CylinderGeometry(r, r, len, 12), mat);
+  const V = (x, y, z) => new THREE.Vector3(x, y, z);
+  const between = (a, b, r, mat) => {
+    const dir = new THREE.Vector3().subVectors(b, a);
+    const m = cyl(dir.length(), r, mat);
+    m.position.copy(a).addScaledVector(dir, 0.5);
+    m.quaternion.setFromUnitVectors(V(0, 1, 0), dir.clone().normalize());
+    m.castShadow = true;
+    return m;
+  };
+
+  // front posts and crossbar on the goal line
+  for (const zs of [-1, 1]) g.add(between(V(0, 0, zs * HWd), V(0, H, zs * HWd), R, postMat));
+  g.add(between(V(0, H, -HWd), V(0, H, HWd), R, postMat));
+
+  // back frame, lower, with the roof sloping down to it
+  for (const zs of [-1, 1]) {
+    g.add(between(V(D, 0, zs * HWd), V(D, backY, zs * HWd), 0.055, frameMat));
+    g.add(between(V(0, H, zs * HWd), V(D, backY, zs * HWd), 0.055, frameMat));   // sloping top rail
+    g.add(between(V(0, 0.045, zs * HWd), V(D, 0.045, zs * HWd), 0.045, frameMat));
+  }
+  g.add(between(V(D, backY, -HWd), V(D, backY, HWd), 0.055, frameMat));          // back crossbar
+
+  /* the net: a fine mesh over the back panel, the sloping roof and both sides.
+     Every panel shares its edge lines, so there is no gap where they meet. */
+  const STEP = 0.16;
+  const pts = [];
+  const seg = (a, b) => { pts.push(a[0], a[1], a[2], b[0], b[1], b[2]); };
+  const lp = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
+
+  // back panel
+  for (let z = -HWd; z <= HWd + 1e-6; z += STEP) seg([D, 0, z], [D, backY, z]);
+  for (let y = 0; y <= backY + 1e-6; y += STEP) seg([D, y, -HWd], [D, y, HWd]);
+
+  // sloping roof, front edge at the crossbar, back edge at the low back bar
+  for (let z = -HWd; z <= HWd + 1e-6; z += STEP) seg([0, H, z], [D, backY, z]);
+  for (let t = 0; t <= 1.0001; t += STEP / D) {
+    seg(lp([0, H, -HWd], [D, backY, -HWd], t), lp([0, H, HWd], [D, backY, HWd], t));
+  }
+
+  // side panels, following the slope
+  for (const zs of [-HWd, HWd]) {
+    for (let t = 0; t <= 1.0001; t += STEP / H) {
+      seg(lp([0, 0, zs], [0, H, zs], t), lp([D, 0, zs], [D, backY, zs], t));
+    }
+    for (let t = 0; t <= 1.0001; t += STEP / D) {
+      seg(lp([0, 0, zs], [D, 0, zs], t), lp([0, H, zs], [D, backY, zs], t));
+    }
+  }
+
+  const netGeo = new THREE.BufferGeometry();
+  netGeo.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3));
+  const net = new THREE.LineSegments(netGeo, new THREE.LineBasicMaterial({ color: 0xeaf2ff, transparent: true, opacity: 0.4 }));
+  g.add(net);
+
+  g.position.set(side * (HL - 0.55), 0, 0);
+  if (side < 0) g.rotation.y = Math.PI;
+  scene.add(g);
+  return { group: g, net };
+}
+
+const procGoals = [buildGoal(1), buildGoal(-1)];
+procGoals.forEach(g2 => goalNets.push(g2));
+
+
+/* ---- Poly Pizza goal model (CC-BY, Poly by Google) ----------------------
+   The glb has baked geometry at ~1.4M unit scale with no node transforms,
+   so it is normalised at load: longest span -> goal width, then scaled to
+   7.32 m and seated on the ground. Procedural goals stay hidden until the
+   model is in place, and stay as the fallback if the load fails.          */
+
+/* ---------------------------------------------------------
+   ball
+   --------------------------------------------------------- */
+function makeBallTexture() {
+  const c = document.createElement('canvas'); c.width = c.height = 256;
+  const x = c.getContext('2d');
+  x.fillStyle = '#f7fbff'; x.fillRect(0, 0, 256, 256);
+  x.fillStyle = '#16233c';
+  for (let i = 0; i < 14; i++) {
+    const px = Math.random() * 256, py = Math.random() * 256, r = 14 + Math.random() * 12;
+    x.beginPath();
+    for (let k = 0; k < 5; k++) {
+      const a = (k / 5) * Math.PI * 2 - Math.PI / 2;
+      const fx = px + Math.cos(a) * r, fy = py + Math.sin(a) * r;
+      k ? x.lineTo(fx, fy) : x.moveTo(fx, fy);
+    }
+    x.closePath(); x.fill();
+  }
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
+}
+/* soft contact shadow under every player and the ball: at phone size this is what
+   makes the figures sit on the grass instead of floating */
+const shadowTex = (() => {
+  const c = document.createElement('canvas'); c.width = c.height = 64;
+  const x = c.getContext('2d');
+  const g = x.createRadialGradient(32, 32, 2, 32, 32, 31);
+  g.addColorStop(0, 'rgba(0,0,0,0.55)');
+  g.addColorStop(0.55, 'rgba(0,0,0,0.28)');
+  g.addColorStop(1, 'rgba(0,0,0,0)');
+  x.fillStyle = g; x.fillRect(0, 0, 64, 64);
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
+})();
+const shadowGeo = new THREE.PlaneGeometry(1, 1);
+function makeBlob(size) {
+  const m = new THREE.Mesh(shadowGeo, new THREE.MeshBasicMaterial({
+    map: shadowTex, transparent: true, depthWrite: false, opacity: 0.9
+  }));
+  m.rotation.x = -Math.PI / 2;
+  m.scale.set(size, size, 1);
+  m.renderOrder = 2;
+  scene.add(m);
+  return m;
+}
+
+const ballMesh = new THREE.Mesh(
+  new THREE.SphereGeometry(BALL_R, 18, 14),
+  new THREE.MeshLambertMaterial({ map: makeBallTexture() })
+);
+ballMesh.castShadow = true;
+ballMesh.scale.setScalar(2.2);        // drawn larger than life so it reads at phone size
+scene.add(ballMesh);
+const ballShadow = makeBlob(1.3);
+
+/* ---- ball model: "Simple soccer football" by Smirnoff Alexander (CC-BY),
+        Poly Pizza (poly.pizza/m/57u6P7Sr7K0). Loaded dynamically so a
+        failure leaves the procedural ball in place instead of killing the
+        whole module. Scaled to the real 0.22 m radius and re-centred.      */
+import('./GLTFLoader.js')
+  .then(({ GLTFLoader }) => {
+    new GLTFLoader().load('./assets/soccer-ball.glb', (gltf) => {
+      const m = gltf.scene;
+      const box = new THREE.Box3().setFromObject(m);
+      const size = box.getSize(new THREE.Vector3());
+      const s = (BALL_R * 2) / Math.max(size.x, size.y, size.z);
+      const c = box.getCenter(new THREE.Vector3()).multiplyScalar(s);
+      m.scale.setScalar(s);
+      m.position.set(-c.x, -c.y, -c.z);
+      m.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.frustumCulled = false; } });
+      ballMesh.material.visible = false;
+      ballMesh.geometry.dispose();
+      ballMesh.geometry = new THREE.SphereGeometry(0.001, 3, 2);
+      ballMesh.add(m);
+    }, undefined, (e) => console.warn('ball model failed, keeping procedural ball', e));
+  })
+  .catch((e) => console.warn('GLTFLoader unavailable, keeping procedural ball', e));
+
+/* ---------------------------------------------------------
+   teams & players
+   --------------------------------------------------------- */
+const HOME_KIT = { shirt: 0x2f74ff, shorts: 0x0f2a5e, sock: 0x2f74ff, skin: 0xd9a06a, boot: 0xf2f6ff, text: '#ffffff' };
+const AWAY_KIT = { shirt: 0xffffff, shorts: 0x111827, sock: 0xffffff, skin: 0xb87d4e, boot: 0x1b2434, text: '#0b1b34' };
+
+/* shirt texture with the squad number front and back */
+function shirtTexture(colorNum, num, textHex) {
+  const c = document.createElement('canvas'); c.width = c.height = 256;
+  const x = c.getContext('2d');
+  x.fillStyle = '#' + colorNum.toString(16).padStart(6, '0');
+  x.fillRect(0, 0, 256, 256);
+  x.fillStyle = textHex;
+  x.font = 'bold 120px Arial'; x.textAlign = 'center'; x.textBaseline = 'middle';
+  x.fillText(String(num), 64, 130);
+  x.fillText(String(num), 192, 130);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+
+const HOME_NAMES = ['Adel', 'Karim', 'Youssef', 'Omar', 'Ali', 'Hassan', 'Tarek', 'Ziad', 'Nour', 'Saden', 'Mahmoud'];
+const AWAY_NAMES = ['Martinez', 'Rossi', 'Silva', 'Kovac', 'Diallo', 'Fischer', 'Mendes', 'Ivanov', 'Traore', 'Haddad', 'Bauer'];
+
+/* formation slots: x in [-1,1] (own goal -> opponent goal), z in [-1,1] */
+const FORMATION = [
+  { role: 'GK', x: -0.94, z: 0.00, num: 1 },
+  { role: 'DEF', x: -0.62, z: -0.58, num: 2 },
+  { role: 'DEF', x: -0.66, z: -0.20, num: 5 },
+  { role: 'DEF', x: -0.66, z: 0.20, num: 4 },
+  { role: 'DEF', x: -0.62, z: 0.58, num: 3 },
+  { role: 'MID', x: -0.20, z: -0.34, num: 8 },
+  { role: 'MID', x: -0.26, z: 0.00, num: 6 },
+  { role: 'MID', x: -0.20, z: 0.34, num: 10 },
+  { role: 'ATT', x: 0.34, z: -0.52, num: 7 },
+  { role: 'ATT', x: 0.42, z: 0.00, num: 9 },
+  { role: 'ATT', x: 0.34, z: 0.52, num: 11 }
+];
+
+const players = [];
+const ball = {
+  pos: new THREE.Vector3(0, BALL_R, 0),
+  vel: new THREE.Vector3(),
+  spin: new THREE.Vector3(),
+  owner: null,
+  lastKicker: null,
+  cooldown: 0,
+  held: 0
+};
+
+class Player {
+  constructor(team, slot, idx, kit, name) {
+    this.team = team;              // 1 = home, -1 = away
+    this.role = slot.role;
+    this.slot = slot;
+    this.idx = idx;
+    this.name = name;
+    this.num = slot.num;
+    this.kit = kit;
+    this.pos = new THREE.Vector3();
+    this.vel = new THREE.Vector3();
+    this.facing = new THREE.Vector3(team, 0, 0);
+    this.stamina = 1;
+    this.baseSpeed = slot.role === 'ATT' ? 7.6 : slot.role === 'MID' ? 7.2 : 6.9;
+    this.speed = this.baseSpeed;
+    this.legPhase = Math.random() * 6;
+    this.mesh = null;
+    this.thinkTimer = Math.random() * 0.2;
+    this.kickCd = 0;
+    this.holdTimer = 0;
+    this.down = 0;          // seconds left lying on the ground
+    this.dive = 0;          // goalkeeper dive timer
+    this.autoT = 0;         // scripted run (rainbow flick follow-through)
+    this.autoV = null;
+    this.autoCollect = 0;
+    this.diveDir = 1;
+    this.tackleCd = 0;
+    this.yellows = 0;    // bookings
+    this.off = false;    // sent off
+    this.kickT = 0;      // kicking leg animation
+    this.celebT = 0;     // goal celebration
+    this.celebrateT = 0; // running to the scorer
+    this.celebTarget = null;
+    this.dir = new THREE.Vector3(team, 0, 0);
+  }
+
+  build() {
+    const g = new THREE.Group();
+    const kit = this.kit;
+    const idx = this.idx || 0;
+    const skins = [kit.skin, 0xc98f5e, 0x8d5a3b, 0xe6b68c];
+    const skin = skins[idx % skins.length];
+    const shirtMat = new THREE.MeshLambertMaterial({ map: shirtTexture(kit.shirt, this.num || idx + 1, kit.text || '#ffffff') });
+    const shortMat = new THREE.MeshLambertMaterial({ color: kit.shorts });
+    const skinMat = new THREE.MeshLambertMaterial({ color: skin });
+    const sockMat = new THREE.MeshLambertMaterial({ color: kit.sock });
+    const bootMat = new THREE.MeshLambertMaterial({ color: kit.boot || 0x101820 });
+
+    // torso with a proper chest and shoulders instead of one straight tube
+    const torso = new THREE.Mesh(new THREE.CylinderGeometry(0.29, 0.245, 0.6, 12), shirtMat);
+    torso.position.y = 1.16; torso.castShadow = true; g.add(torso);
+    const shoulder = new THREE.Mesh(new THREE.SphereGeometry(0.17, 12, 8), shirtMat);
+    shoulder.scale.set(1.75, 0.62, 1.0); shoulder.position.y = 1.43; shoulder.castShadow = true; g.add(shoulder);
+    const hips = new THREE.Mesh(new THREE.CylinderGeometry(0.235, 0.215, 0.24, 10), shortMat);
+    hips.position.y = 0.83; hips.castShadow = true; g.add(hips);
+
+    const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.062, 0.1, 8), skinMat);
+    neck.position.y = 1.5; g.add(neck);
+    const head = new THREE.Mesh(new THREE.SphereGeometry(0.145, 12, 10), skinMat);
+    head.position.y = 1.63; head.castShadow = true; g.add(head);
+
+    // three hair shapes so the squad is not one repeated head
+    const hairMat = new THREE.MeshLambertMaterial({ color: [0x1a1410, 0x2b1d12, 0x0f0d0b][idx % 3] });
+    let hair;
+    if (idx % 3 === 0) {
+      hair = new THREE.Mesh(new THREE.SphereGeometry(0.152, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.55), hairMat);
+      hair.position.y = 1.645;
+    } else if (idx % 3 === 1) {
+      hair = new THREE.Mesh(new THREE.SphereGeometry(0.162, 10, 8), hairMat);
+      hair.position.y = 1.665; hair.scale.set(1, 0.85, 1);
+    } else {
+      hair = new THREE.Mesh(new THREE.SphereGeometry(0.148, 10, 8, 0, Math.PI * 2, 0, Math.PI * 0.42), hairMat);
+      hair.position.y = 1.638;
+    }
+    g.add(hair);
+
+    const armGroup = (side) => {
+      const arm = new THREE.Group();
+      const sleeve = new THREE.Mesh(new THREE.CylinderGeometry(0.085, 0.075, 0.2, 8), shirtMat);
+      sleeve.position.y = -0.1; sleeve.castShadow = true;
+      const fore = new THREE.Mesh(new THREE.CylinderGeometry(0.062, 0.052, 0.34, 8), skinMat);
+      fore.position.y = -0.37; fore.castShadow = true;
+      const hand = new THREE.Mesh(new THREE.SphereGeometry(0.062, 8, 6), skinMat);
+      hand.position.y = -0.56;
+      arm.add(sleeve, fore, hand);
+      arm.position.set(0, 1.4, side * 0.29);
+      arm.rotation.z = side * 0.12;
+      g.add(arm);
+      return arm;
+    };
+    this.armL = armGroup(-1); this.armR = armGroup(1);
+
+    const legGroup = (side) => {
+      const leg = new THREE.Group();
+      const thigh = new THREE.Mesh(new THREE.CylinderGeometry(0.095, 0.082, 0.38, 8), skinMat);
+      thigh.position.y = -0.19; thigh.castShadow = true; leg.add(thigh);
+      const lower = new THREE.Group(); lower.position.y = -0.38;
+      const shin = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.062, 0.34, 8), sockMat);
+      shin.position.y = -0.17; shin.castShadow = true; lower.add(shin);
+      const boot = new THREE.Mesh(new THREE.BoxGeometry(0.25, 0.09, 0.13), bootMat);
+      boot.position.set(0.05, -0.38, 0); boot.castShadow = true; lower.add(boot);
+      leg.add(lower);
+      leg.position.set(0, 0.82, side * 0.105);
+      leg.userData.lower = lower;
+      g.add(leg);
+      return leg;
+    };
+    this.legL = legGroup(-1); this.legR = legGroup(1);
+    this.kneeL = this.legL.userData.lower; this.kneeR = this.legR.userData.lower;
+
+    this.mesh = g;
+    g.userData.player = this;
+    scene.add(g);
+    this.shadow = makeBlob(1.15);
+    this.shadow.position.set(0, 0.02, 0);
+    return g;
+  }
+
+  place(x, z) {
+    this.pos.set(x, 0, z);
+    this.vel.set(0, 0, 0);
+    if (this.mesh) this.mesh.position.set(x, 0, z);
+  }
+
+  formationTarget(out) {
+    const bx = ball.pos.x, bz = ball.pos.z;
+    let fx = this.slot.x, fz = this.slot.z;
+    // shift the whole block toward the ball
+    const push = THREE.MathUtils.clamp(bx / HL, -1, 1) * 0.45;
+    fx += push;
+    fz += THREE.MathUtils.clamp(bz / HW, -1, 1) * 0.30;
+    if (side(this.team) === -1) fx = -fx;
+    const x = THREE.MathUtils.clamp(fx * HL * 0.92, -HL + 3, HL - 3);
+    const z = THREE.MathUtils.clamp(fz * HW * 0.86, -HW + 3, HW - 3);
+    return out.set(x, 0, z);
+  }
+}
+
+function buildTeam(team, kit, names) {
+  FORMATION.forEach((slot, i) => {
+    const p = new Player(team, slot, i, kit, names[i]);
+    p.build();
+    players.push(p);
+  });
+}
+
+buildTeam(1, HOME_KIT, HOME_NAMES);
+buildTeam(-1, AWAY_KIT, AWAY_NAMES);
+
+/* the referee: black kit, never takes possession, just keeps up with play */
+const REF_KIT = { shirt: 0x181c24, shorts: 0x0d1017, sock: 0x181c24, skin: 0xc98f5e, boot: 0x111111, text: '#ffd45e' };
+const referee = new Player(0, { role: 'MID', x: 0, z: 0, num: 0 }, 7, REF_KIT, 'Ref');
+referee.num = 0;
+referee.build();
+referee.speed = 6.5;
+referee.facing.set(1, 0, 0);
+
+function updateReferee(dt) {
+  const tx = THREE.MathUtils.clamp(ball.pos.x * 0.7 - 8 * Math.sign(ball.pos.x || 1), -HL + 6, HL - 6);
+  const tz = THREE.MathUtils.clamp(ball.pos.z + 9, -HW + 6, HW - 6);
+  steerTo(referee, tx, tz, 0.92, dt);
+  integrate(referee, dt);
+}
+
+const ringMesh = new THREE.Mesh(
+  new THREE.TorusGeometry(0.62, 0.055, 8, 28),
+  new THREE.MeshBasicMaterial({ color: 0x62e8ff, transparent: true, opacity: 0.9 })
+);
+ringMesh.rotation.x = -Math.PI / 2;
+ringMesh.position.y = 0.045;
+scene.add(ringMesh);
+
+const homeTeam = players.filter(p => p.team === 1);
+const awayTeam = players.filter(p => p.team === -1);
+let controlled = homeTeam[9];   // striker
+
+/* ---------------------------------------------------------
+   match state
+   --------------------------------------------------------- */
+const match = {
+  phase: 'kickoff',      // kickoff | play | halftime | fulltime
+  paused: false,
+  clock: 0,
+  half: 1,
+  scoreHome: 0,
+  scoreAway: 0,
+  restartTimer: 0,
+  kickoffTeam: 1,
+  kickoffKicker: null,
+  started: false,
+  kickoffHint: false,
+  lastTouchTeam: 1,
+  goalFlash: 0,
+  goalCam: 0,
+  goalScorer: null,
+  crowdSurge: 0,
+  stats: { shotsH: 0, shotsA: 0, foulsH: 0, foulsA: 0, cardsH: 0, cardsA: 0, possH: 0, possA: 0 }
+};
+
+let pendingOffside = null;   // { player, team, t } set when a pass finds a man in an offside position
+
+function resetPositions(kickoffTeam) {
+  for (const p of players) {
+    const t = p.formationTarget(new THREE.Vector3());
+    p.place(t.x, t.z);
+    p.facing.set(side(p.team), 0, 0);
+    p.stamina = Math.min(1, p.stamina + 0.35);
+    // the away side is the one the difficulty setting tunes
+    p.speed = p.baseSpeed * (p.team === -1 ? DIFF.speed : 1);
+  }
+  // the kicking side starts with the ball at the centre spot
+  const kicker = players.find(p => p.team === kickoffTeam && p.role === 'MID' && !p.off)
+    || players.find(p => p.team === kickoffTeam && p.role !== 'GK' && !p.off);
+  ball.pos.set(0, BALL_R, 0);
+  ball.vel.set(0, 0, 0);
+  ball.owner = null;
+  ball.cooldown = 0.2;
+  ball.lastKicker = null;
+  restart = null;
+  pendingOffside = null;
+  match.kickoffTeam = kickoffTeam;
+  match.started = false;
+  match.kickoffHint = false;
+  for (const p of players) {
+    if (p.team === kickoffTeam || p.off) continue;
+    const d = Math.hypot(p.pos.x, p.pos.z);
+    if (d < 9.6) {                      // opponents must be outside the centre circle
+      const k = d < 0.2 ? 0 : 9.6 / d;
+      p.pos.set(p.pos.x * (d < 0.2 ? 1 : k), 0, p.pos.z * (d < 0.2 ? 1 : k) + (d < 0.2 ? 9.6 : 0));
+      if (p.mesh) p.mesh.position.set(p.pos.x, 0, p.pos.z);
+    }
+  }
+  if (kicker) {
+    kicker.place(-kickoffTeam * 0.9, 0.15);
+    kicker.facing.set(kickoffTeam, 0, 0);
+    kicker.vel.set(0, 0, 0);
+    giveBall(kicker);
+    ball.pos.set(0, BALL_R, 0);
+  }
+  match.kickoffKicker = kicker || null;
+  if (kickoffTeam === 1 && kicker) setControlled(kicker);
+  ballMesh.position.copy(ball.pos);
+}
+
+function setControlled(p) {
+  if (!p) return;
+  controlled = p;
+  document.getElementById('pname').textContent = p.name;
+  document.getElementById('pnum').textContent = p.num;
+}
+
+/* ---------------------------------------------------------
+   ball & kicking
+   --------------------------------------------------------- */
+const _v1 = new THREE.Vector3(), _v2 = new THREE.Vector3();
+
+function ballTo(target, power, lift, byPlayer) {
+  _v1.copy(target).sub(ball.pos);
+  _v1.y = 0;
+  if (_v1.lengthSq() < 0.0001) _v1.set(side(byPlayer.team), 0, 0);
+  _v1.normalize();
+  ball.owner = null;
+  ball.lastKicker = byPlayer;
+  ball.cooldown = 0.22;
+  ball.vel.set(_v1.x * power, lift, _v1.z * power);
+  ball.pos.y = Math.max(ball.pos.y, BALL_R + 0.02);
+  if (byPlayer) byPlayer.kickT = 0.34;
+  sfx.kick(power);
+}
+
+function kickInDirection(dir, power, lift, byPlayer) {
+  ball.owner = null;
+  ball.lastKicker = byPlayer;
+  ball.cooldown = 0.22;
+  ball.vel.set(dir.x * power, lift, dir.z * power);
+  ball.pos.y = Math.max(ball.pos.y, BALL_R + 0.02);
+  if (byPlayer) byPlayer.kickT = 0.34;
+  sfx.kick(power);
+}
+
+function shoot(p, mul) {
+  if (ball.owner !== p) return;
+  const goalX = side(p.team) * HL;
+  // pick the side the keeper is not covering, with a little error
+  const gk = players.find(o => o.team !== p.team && o.role === 'GK');
+  let corner;
+  if (gk && Math.abs(gk.pos.z) > 1.0) corner = gk.pos.z > 0 ? -1 : 1;
+  else corner = Math.random() < 0.5 ? -1 : 1;
+  const spread = 1.7 * (p.team === -1 ? DIFF.error : 1);
+  const aimZ = THREE.MathUtils.clamp(
+    corner * (GOAL_W / 2 - 0.6) + (Math.random() - 0.5) * spread,
+    -GOAL_W / 2 + 0.45, GOAL_W / 2 - 0.45
+  );
+  const target = _v2.set(goalX, 0.6, aimZ);
+  const dist = ball.pos.distanceTo(target);
+  const power = THREE.MathUtils.clamp(17 + dist * 0.42, 19, 33) * (mul || 1);
+  ballTo(target, power, 1.6 + Math.random() * 1.6, p);
+  if (p.team === 1) match.stats.shotsH++; else match.stats.shotsA++;
+  sfx.lift(0.16);
+  if (p === controlled) showHint('Nice shot!', 900);
+}
+
+function pass(p, forward, mul) {
+  if (ball.owner !== p) return;
+  let best = null, bestScore = -1e9;
+  for (const q of players) {
+    if (q.team !== p.team || q === p || q.off) continue;
+    const d = q.pos.distanceTo(p.pos);
+    if (d < 3.5 || d > 42) continue;
+    const fwd = (q.pos.x - p.pos.x) * side(p.team);
+    const open = Math.min(...players.filter(o => o.team !== p.team)
+      .map(o => o.pos.distanceTo(q.pos)), 30);
+    let s = open * 0.9 + fwd * (forward ? 0.85 : 0.35) - Math.abs(q.pos.z - p.pos.z) * 0.15;
+    if (forward && fwd < -3) s -= 25;
+    if (s > bestScore) { bestScore = s; best = q; }
+  }
+  if (!best) { kickInDirection(p.facing, 13, 0.9, p); return; }
+  pendingOffside = isOffside(p, best) ? { player: best, team: p.team, t: 3.0 } : null;
+  const lead = best.vel.clone().multiplyScalar(forward ? 0.34 : 0.2);
+  const tgt = best.pos.clone().add(lead);
+  const d = tgt.distanceTo(ball.pos);
+  // weight the pass so it arrives with pace instead of dying short
+  const pw = THREE.MathUtils.clamp(Math.sqrt(2 * ROLL_DECEL * d) * 1.18, 8, 28) * (mul || 1);
+  ballTo(tgt, pw, forward ? 1.0 : 0.45, p);
+}
+
+function clearBall(p) {
+  const dir = new THREE.Vector3(side(p.team) * 0.8, 0, (Math.random() - 0.5) * 0.9).normalize();
+  kickInDirection(dir, 20, 2.6, p);
+}
+
+/* keeper throws it out to a teammate instead of hoofing every time */
+function keeperDistribute(gk) {
+  let best = null, bd = 1e9;
+  for (const q of players) {
+    if (q.team !== gk.team || q === gk || q.role === 'GK' || q.down > 0) continue;
+    const d = q.pos.distanceTo(gk.pos);
+    if (d < bd) { bd = d; best = q; }
+  }
+  if (best && bd < 55) {
+    const lead = new THREE.Vector3(best.pos.x + best.vel.x * 0.4, 0, best.pos.z + best.vel.z * 0.4);
+    const dist = gk.pos.distanceTo(lead);
+    const pw = THREE.MathUtils.clamp(Math.sqrt(2 * ROLL_DECEL * dist) * 1.15, 8, 24);
+    ballTo(lead, pw, dist > 18 ? 3.2 : 1.2, gk);
+    return;
+  }
+  clearBall(gk);
+}
+
+function giveBall(p) {
+  ball.owner = p;
+  ball.vel.set(0, 0, 0);
+  ball.pos.y = BALL_R;
+  ball.lastKicker = p;
+}
+
+/* ---------------------------------------------------------
+   AI
+   --------------------------------------------------------- */
+const goalHome = new THREE.Vector3(HL, 0, 0);     // home attacks +x
+const goalAway = new THREE.Vector3(-HL, 0, 0);
+
+function teamOf(t) { return t === 1 ? homeTeam : awayTeam; }
+function nearestToBall(team, exclude) {
+  let best = null, bd = 1e9;
+  for (const p of players) {
+    if (p.team !== team || p === exclude || p.role === 'GK' || p.off) continue;
+    const d = p.pos.distanceTo(ball.pos);
+    if (d < bd) { bd = d; best = p; }
+  }
+  return best;
+}
+
+function thinkAI(p, dt) {
+  if (p.down > 0 || p.off) return;
+  if (p.celebrateT > 0) {
+    // running to the scorer with his arms up
+    p.celebrateT = Math.max(0, p.celebrateT - dt);
+    const s2 = p.celebTarget;
+    if (s2 && s2 !== p) {
+      const ang = (p.num || 1) * 1.7;
+      steerTo(p, s2.pos.x + Math.cos(ang) * 1.9, s2.pos.z + Math.sin(ang) * 1.9, 0.85, dt);
+      p.facing.set(s2.pos.x - p.pos.x, 0, s2.pos.z - p.pos.z);
+      if (p.facing.lengthSq() > 0.001) p.facing.normalize();
+    }
+    return;
+  }
+  p.thinkTimer -= dt;
+  const myGoal = side(p.team) === 1 ? goalHome : goalAway;
+  const ownGoal = side(p.team) === 1 ? goalAway : goalHome;
+
+  if (p.role === 'GK') {
+    /* committed to a dive: leave his velocity alone so the dive actually carries him */
+    if (p.dive > 0) return;
+    const ownX = -side(p.team) * (HL - 1.4);    // HIS goal, not the other one
+    const tz = THREE.MathUtils.clamp(ball.pos.z * 0.42, -GOAL_W / 2 - 1.1, GOAL_W / 2 + 1.1);
+    const bd = Math.abs(ball.pos.x - ownX);
+    const off = bd > 30 ? 2.6 : bd > 14 ? 1.4 : 0.4;   // come off his line for a long ball
+    const gx = THREE.MathUtils.clamp(ownX + side(p.team) * off, -HL + 0.9, HL - 0.9);
+    steerTo(p, gx, tz, 1.15, dt);
+    // rush out for a loose ball in his own box
+    if (!ball.owner && Math.sign(ball.pos.x) === -side(p.team) && ball.pos.distanceTo(p.pos) < 9) {
+      steerTo(p, ball.pos.x, ball.pos.z, 1.2, dt);
+    }
+    return;
+  }
+
+  if (ball.owner === p) {
+    // on the ball
+    const distGoal = p.pos.distanceTo(myGoal);
+    const pressure = Math.min(...players.filter(o => o.team !== p.team).map(o => o.pos.distanceTo(p.pos)), 20);
+    const range = p.team === -1 ? DIFF.shootRange : 26;
+    if (distGoal < range && Math.abs(p.pos.z) < 26 && Math.random() < dt * 1.1) { shoot(p); return; }
+    if (pressure < 4.2 && Math.random() < dt * 0.9) { pass(p, true); return; }
+    if (Math.random() < dt * 0.3) { pass(p, false); return; }
+    // dribble toward goal
+    const aimZ = THREE.MathUtils.clamp(p.pos.z * 0.7 + (Math.random() - 0.5) * 6, -HW + 5, HW - 5);
+    steerTo(p, myGoal.x * 0.86, aimZ, 1.0, dt);
+    return;
+  }
+
+  const chaser = nearestToBall(p.team);
+  if (chaser === p && (!ball.owner || ball.owner.team !== p.team)) {
+    // press the ball
+    const tgt = ball.pos;
+    steerTo(p, tgt.x, tgt.z, p.team === -1 ? 1.06 * DIFF.press : 1.06, dt);
+    // tackle attempt
+    if (ball.owner && ball.owner.team !== p.team && p.pos.distanceTo(ball.owner.pos) < 1.35) {
+      const victim = ball.owner;
+      const gapX = victim.pos.x - p.pos.x, gapZ = victim.pos.z - p.pos.z;
+      const gap = Math.max(0.3, Math.hypot(gapX, gapZ));
+      const closing = (p.vel.x * gapX + p.vel.z * gapZ) / gap;   // must actually be coming at him
+      if ((closing > 0.6 || gap < 0.9) && p.tackleCd <= 0) {
+        p.tackleCd = 1.15;                      // one attempt, then he has to recover
+        const base = p.team === -1 ? DIFF.tackle * 0.42 : 0.32;
+        const winChance = victim === controlled ? base * 0.62 : base;
+        if (Math.random() < winChance) {
+          giveBall(p);
+          victim.down = victim === controlled ? 0.75 : 1.2;
+          victim.vel.set(0, 0, 0);
+          victim.kickCd = 0.6;
+        } else {
+          // beaten by the touch: he is out of the play for a moment
+          p.kickCd = 0.45;
+          p.vel.multiplyScalar(0.22);
+          victim.kickCd = 0.12;
+          if (victim === controlled) victim.vel.multiplyScalar(1.18);
+        }
+      }
+    }
+    return;
+  }
+
+  const t = p.formationTarget(_v1);
+  // support runs when our team has the ball
+  if (ball.owner && ball.owner.team === p.team) {
+    t.x += side(p.team) * (p.role === 'ATT' ? 9 : p.role === 'MID' ? 5 : 1.5);
+    t.z += THREE.MathUtils.clamp(ball.pos.z - t.z, -8, 8) * 0.25;
+  } else {
+    t.x -= side(p.team) * 2;
+  }
+  t.x = THREE.MathUtils.clamp(t.x, -HL + 4, HL - 4);
+  t.z = THREE.MathUtils.clamp(t.z, -HW + 4, HW - 4);
+  steerTo(p, t.x, t.z, 0.86, dt);
+}
+
+function steerTo(p, x, z, speedMul, dt) {
+  const dx = x - p.pos.x, dz = z - p.pos.z;
+  const d = Math.hypot(dx, dz);
+  if (d < 0.4) { p.vel.multiplyScalar(1 - Math.min(1, dt * 6)); return; }
+  const sp = p.speed * speedMul * (0.65 + 0.35 * p.stamina);
+  p.vel.x += ((dx / d) * sp - p.vel.x) * Math.min(1, dt * 7);
+  p.vel.z += ((dz / d) * sp - p.vel.z) * Math.min(1, dt * 7);
+}
+
+/* ---------------------------------------------------------
+   movement + animation
+   --------------------------------------------------------- */
+function integrate(p, dt) {
+  p.pos.x += p.vel.x * dt;
+  p.pos.z += p.vel.z * dt;
+  const lim = p.role === 'GK' ? HL - 0.8 : HL - 0.6;
+  p.pos.x = THREE.MathUtils.clamp(p.pos.x, -lim, lim);
+  p.pos.z = THREE.MathUtils.clamp(p.pos.z, -HW + 0.6, HW - 0.6);
+
+  const sp = Math.hypot(p.vel.x, p.vel.z);
+  if (sp > 0.35) p.facing.set(p.vel.x / sp, 0, p.vel.z / sp);
+
+  animatePlayer(p, dt);
+}
+
+
+/* ---------------------------------------------------------
+   procedural animation
+   --------------------------------------------------------- */
+function ease(o, k, target, rate, dt) { o[k] += (target - o[k]) * Math.min(1, dt * rate); }
+
+function animatePlayer(p, dt) {
+  const mesh = p.mesh;
+  if (!mesh) return;
+  if (p.off) { mesh.visible = false; return; }
+  const sp = Math.hypot(p.vel.x, p.vel.z);
+  mesh.position.set(p.pos.x, 0, p.pos.z);
+  if (p.shadow) {
+    p.shadow.position.set(p.pos.x, 0.02, p.pos.z);
+    p.shadow.scale.setScalar(p.down > 0 || p.dive > 0 ? 1.35 : 1.15);
+  }
+  const yaw = Math.atan2(p.facing.x, p.facing.z);
+
+  if (p.down > 0) {
+    // on the ground: fall back, slide, then get up
+    p.down = Math.max(0, p.down - dt);
+    p.downT = (p.downT || 0) + dt;
+    const up = p.down < 0.45 ? p.down / 0.45 : 1;
+    const fall = Math.min(1, p.downT * 3.4) * up;
+    mesh.rotation.y = yaw;
+    mesh.rotation.x = -1.35 * fall;
+    mesh.rotation.z = 0;
+    mesh.position.y = -0.1 * fall;
+    p.legL.rotation.x = -0.7 * fall; p.legR.rotation.x = 0.45 * fall;
+    p.kneeL.rotation.x = 0.9 * fall; p.kneeR.rotation.x = 0.4 * fall;
+    p.armL.rotation.x = -1.3 * fall; p.armR.rotation.x = -1.0 * fall;
+    p.armL.rotation.z = -0.1; p.armR.rotation.z = 0.1;
+    return;
+  }
+  if (p.dive > 0) {
+    // goalkeeper going full stretch
+    p.dive = Math.max(0, p.dive - dt);
+    const k = Math.min(1, (0.75 - p.dive) * 5);
+    mesh.rotation.y = yaw;
+    mesh.rotation.z = -p.diveDir * 1.25 * k;
+    mesh.rotation.x = 0;
+    mesh.position.y = 0.16 * k;
+    p.armL.rotation.z = -1.3 * k; p.armR.rotation.z = 1.3 * k;
+    p.armL.rotation.x = 0; p.armR.rotation.x = 0;
+    p.legL.rotation.x = 0.2 * k; p.legR.rotation.x = -0.2 * k;
+    p.kneeL.rotation.x = 0.3 * k; p.kneeR.rotation.x = 0.3 * k;
+    return;
+  }
+  if (p.flickT > 0) {
+    // rainbow flick: body arcs over the ball, arms up
+    p.flickT = Math.max(0, p.flickT - dt);
+    const f = 1 - p.flickT / 0.65;
+    mesh.rotation.y = yaw;
+    mesh.rotation.x = -0.5 * Math.sin(f * Math.PI);
+    mesh.rotation.z = 0;
+    mesh.position.y = 0.18 * Math.sin(f * Math.PI);
+    p.armL.rotation.x = -1.5 * Math.sin(f * Math.PI);
+    p.armR.rotation.x = -1.5 * Math.sin(f * Math.PI);
+    p.legL.rotation.x = 0.5 * Math.sin(f * Math.PI);
+    p.legR.rotation.x = -0.4 * Math.sin(f * Math.PI);
+    return;
+  }
+  if (p.spinT > 0) {
+    // spin: the body swings round to the new facing
+    p.spinT = Math.max(0, p.spinT - dt);
+    mesh.rotation.y = yaw + Math.PI * (p.spinT / 0.4);
+    mesh.rotation.x = 0;
+    mesh.rotation.z = 0;
+    p.legPhase += sp * dt * 2.4;
+    const ss = Math.sin(p.legPhase) * Math.min(0.8, sp / 7);
+    p.legL.rotation.x = ss; p.legR.rotation.x = -ss;
+    p.kneeL.rotation.x = Math.max(0, -ss) * 0.6;
+    p.kneeR.rotation.x = Math.max(0, ss) * 0.6;
+    p.armL.rotation.x = -ss * 0.6; p.armR.rotation.x = ss * 0.6;
+    return;
+  }
+
+  /* upright: running, kicking, keeper ready, celebration */
+  mesh.rotation.y = yaw;
+  if (p.kickT > 0) p.kickT = Math.max(0, p.kickT - dt);
+  if (p.celebT > 0) p.celebT = Math.max(0, p.celebT - dt);
+
+  const isGK = p.role === 'GK';
+  const ownGoalX = -side(p.team) * HL;
+  const ready = isGK && Math.abs(ball.pos.x - ownGoalX) < 32 && !ball.owner;
+
+  ease(mesh.rotation, 'x', sp > 0.4 ? -Math.min(0.17, sp * 0.021) : (ready ? -0.14 : 0), 7, dt);
+  mesh.rotation.z = 0;
+
+  p.legPhase += sp * dt * (isGK ? 2.0 : 2.9);
+  const amp = Math.min(1.0, sp / 6.6);
+  const sw = Math.sin(p.legPhase) * amp;
+
+  if (p.kickT > 0) {
+    // plant the standing foot, swing the kicking leg, follow through
+    const k = 1 - p.kickT / 0.34;
+    const swing = Math.sin(Math.min(1, k) * Math.PI);
+    ease(p.legR.rotation, 'x', -1.0 * swing, 30, dt);
+    ease(p.legL.rotation, 'x', 0.22 * swing, 30, dt);
+    ease(p.kneeR.rotation, 'x', 0.15, 26, dt);
+    ease(p.kneeL.rotation, 'x', 0.25 * swing, 26, dt);
+    ease(p.armL.rotation, 'x', -0.95 * swing, 22, dt);
+    ease(p.armR.rotation, 'x', 0.45 * swing, 22, dt);
+    ease(p.armL.rotation, 'z', -0.2, 14, dt);
+    ease(p.armR.rotation, 'z', 0.2, 14, dt);
+    mesh.position.y = 0;
+  } else if (ready) {
+    ease(p.legL.rotation, 'x', -0.32, 9, dt);
+    ease(p.legR.rotation, 'x', 0.32, 9, dt);
+    ease(p.kneeL.rotation, 'x', 0.75, 9, dt);
+    ease(p.kneeR.rotation, 'x', 0.75, 9, dt);
+    ease(p.armL.rotation, 'x', -0.35, 9, dt);
+    ease(p.armR.rotation, 'x', -0.35, 9, dt);
+    ease(p.armL.rotation, 'z', -1.0, 9, dt);
+    ease(p.armR.rotation, 'z', 1.0, 9, dt);
+    mesh.position.y = -0.07;
+  } else if (p.celebrateT > 0 && p.celebT <= 0) {
+    ease(p.armL.rotation, 'x', -2.5, 8, dt);
+    ease(p.armR.rotation, 'x', -2.5, 8, dt);
+    ease(p.armL.rotation, 'z', -0.4, 8, dt);
+    ease(p.armR.rotation, 'z', 0.4, 8, dt);
+    ease(p.legL.rotation, 'x', sw * 0.9, 20, dt);
+    ease(p.legR.rotation, 'x', -sw * 0.9, 20, dt);
+    ease(p.kneeL.rotation, 'x', Math.max(0, -sw) * 0.7, 20, dt);
+    ease(p.kneeR.rotation, 'x', Math.max(0, sw) * 0.7, 20, dt);
+    mesh.position.y = Math.abs(Math.sin(p.legPhase)) * 0.06 * amp;
+  } else if (p.celebT > 0) {
+    ease(p.armL.rotation, 'x', -2.75, 7, dt);
+    ease(p.armR.rotation, 'x', -2.75, 7, dt);
+    ease(p.armL.rotation, 'z', -0.35, 7, dt);
+    ease(p.armR.rotation, 'z', 0.35, 7, dt);
+    ease(p.legL.rotation, 'x', sw * 0.85, 14, dt);
+    ease(p.legR.rotation, 'x', -sw * 0.85, 14, dt);
+    ease(p.kneeL.rotation, 'x', Math.max(0, -sw) * 0.6, 14, dt);
+    ease(p.kneeR.rotation, 'x', Math.max(0, sw) * 0.6, 14, dt);
+    mesh.position.y = Math.abs(Math.sin(p.legPhase)) * 0.05 * amp;
+  } else {
+    ease(p.legL.rotation, 'x', sw * 0.95, 26, dt);
+    ease(p.legR.rotation, 'x', -sw * 0.95, 26, dt);
+    ease(p.kneeL.rotation, 'x', Math.max(0, -sw) * 0.8, 20, dt);
+    ease(p.kneeR.rotation, 'x', Math.max(0, sw) * 0.8, 20, dt);
+    ease(p.armL.rotation, 'x', -sw * 0.8, 20, dt);
+    ease(p.armR.rotation, 'x', sw * 0.8, 20, dt);
+    ease(p.armL.rotation, 'z', -0.14 - amp * 0.08, 14, dt);
+    ease(p.armR.rotation, 'z', 0.14 + amp * 0.08, 14, dt);
+    mesh.position.y = Math.abs(Math.sin(p.legPhase)) * 0.045 * amp;
+  }
+}
+
+function updateBallPhysics(dt) {
+  if (ball.owner) {
+    const p = ball.owner;
+    let fx = p.facing.x, fz = p.facing.z;
+    if (p.spinT > 0) {
+      const a = Math.PI * (p.spinT / 0.4);
+      const c = Math.cos(a), s = Math.sin(a);
+      const rx = fx * c - fz * s, rz = fx * s + fz * c;
+      fx = rx; fz = rz;
+    }
+    const spd = Math.hypot(p.vel.x, p.vel.z);
+    const wob = spd > 1.2 ? Math.sin(performance.now() * 0.009) * 0.07 : 0;
+    ball.pos.set(p.pos.x + fx * (0.58 + wob), BALL_R, p.pos.z + fz * (0.58 + wob));
+    ball.vel.set(p.vel.x, 0, p.vel.z);
+    // goalkeeper holds the ball briefly
+    if (p.role === 'GK') {
+      p.holdTimer += dt;
+      if (p.holdTimer > 1.0) { p.holdTimer = 0; keeperDistribute(p); }
+    }
+  } else {
+    ball.vel.y -= GRAVITY * dt;
+    ball.pos.addScaledVector(ball.vel, dt);
+    if (ball.pos.y < BALL_R) {
+      ball.pos.y = BALL_R;
+      if (ball.vel.y < -0.6) { ball.vel.y = -ball.vel.y * 0.5; sfx.bounce(); }
+      else ball.vel.y = 0;
+      // rolling resistance: a ball slows at a steady rate, not exponentially
+      const sp0 = Math.hypot(ball.vel.x, ball.vel.z);
+      if (sp0 > 0.01) {
+        const dec = Math.min(sp0, ROLL_DECEL * dt);
+        ball.vel.x -= (ball.vel.x / sp0) * dec;
+        ball.vel.z -= (ball.vel.z / sp0) * dec;
+      }
+    } else {
+      const air = Math.pow(0.72, dt);
+      ball.vel.x *= air; ball.vel.z *= air;
+    }
+    if (ball.vel.lengthSq() < 0.02) ball.vel.set(0, 0, 0);
+  }
+  ballMesh.position.copy(ball.pos);
+  if (ballShadow) {
+    const h = Math.max(0, ball.pos.y - BALL_R);
+    ballShadow.position.set(ball.pos.x, 0.015, ball.pos.z);
+    ballShadow.scale.setScalar(1.3 + h * 0.4);
+    ballShadow.material.opacity = Math.max(0.18, 0.8 - h * 0.3);
+  }
+  if (!ball.owner) {
+    const sp = Math.hypot(ball.vel.x, ball.vel.z);
+    ballMesh.rotation.z -= (ball.vel.x / Math.max(BALL_R, 1)) * dt * 0.6;
+    ballMesh.rotation.x += (ball.vel.z / Math.max(BALL_R, 1)) * dt * 0.6;
+    if (sp > 0.1) ballMesh.rotation.y += dt * 0.2;
+  } else {
+    ballMesh.rotation.y += dt * 6;
+  }
+}
+
+function updateKeepers(dt) {
+  for (const p of players) {
+    if (p.role !== 'GK' || p.down > 0 || p.off) continue;
+    if (p.dive > 0) continue;
+    const ownX = -side(p.team) * HL;
+    const dx = ownX - ball.pos.x;               // distance the ball still has to travel
+    if (dx * ball.vel.x <= 0) continue;         // not coming at his goal
+    const vx = Math.abs(ball.vel.x);
+    if (vx < 6) continue;                       // rolling, not a shot
+    const d = Math.abs(dx);
+    if (d > 26) continue;
+    const t = d / vx;                           // time to the line
+    if (t < 0.12 || t > 0.65) continue;         // no time to set, or too early to commit
+    // he reads the shot imperfectly: a better keeper has the smaller error
+    const err = 1.45 / DIFF.keeper;
+    const pz = ball.pos.z + ball.vel.z * t + (Math.random() - 0.5) * err;
+    if (Math.abs(pz) > GOAL_W / 2 + 1.6) continue;   // going wide, no dive
+    const gap = pz - p.pos.z;
+    if (Math.abs(gap) < 0.6) continue;          // straight at him: stay big, let him catch it
+    p.dive = 0.7;
+    p.diveDir = Math.sign(gap) || 1;
+    p.vel.set(0, 0, 0);
+    p.vel.z = p.diveDir * THREE.MathUtils.clamp(Math.abs(gap) / 0.5, 2.2, 3.2);
+  }
+}
+
+function tryPossession(dt) {
+  if (ball.cooldown > 0) { ball.cooldown -= dt; }
+  if (ball.owner) {
+    // lose the ball if it drifts away
+    if (ball.owner.pos.distanceTo(ball.pos) > 1.6) ball.owner = null;
+    return;
+  }
+  const shotSpeed = Math.hypot(ball.vel.x, ball.vel.z);
+  let best = null, bd = 1e9;
+  for (const p of players) {
+    if (p.kickCd > 0 || p.off) continue;
+    const isGK = p.role === 'GK';
+    if (ball.cooldown > 0 && !isGK) continue;   // the kick cooldown must not lock a keeper out of a save
+    const d = Math.hypot(p.pos.x - ball.pos.x, p.pos.z - ball.pos.z);
+    const reach = isGK ? (p.dive > 0 ? 1.15 : 1.5) : 1.2;
+    if (d < reach && ball.pos.y < (isGK ? 2.3 : 1.9) && d < bd) { bd = d; best = p; }
+  }
+  if (best) {
+    if (pendingOffside) {
+      const pend = pendingOffside;
+      pendingOffside = null;
+      if (pend.player === best && match.phase === 'play' && !restart && !freeKick && !penalty) {
+        callOffside(pend.team, best);
+        return;
+      }
+    }
+    const saved = best.role === 'GK' && shotSpeed > 11;
+    giveBall(best);
+    match.lastTouchTeam = best.team;
+    if (best.role === 'GK') best.holdTimer = 0;
+    if (saved) { showBanner('SAVED!', best.name.toUpperCase()); sfx.bounce(); match.crowdSurge = 0.5; }
+  }
+}
+
+/* ---------------------------------------------------------
+   rules: goals, out of play, clock
+   --------------------------------------------------------- */
+function checkGoal() {
+  if (ball.pos.x > HL + 0.25 && Math.abs(ball.pos.z) < GOAL_W / 2 && ball.pos.y < GOAL_H) return sideSwap;
+  if (ball.pos.x < -HL - 0.25 && Math.abs(ball.pos.z) < GOAL_W / 2 && ball.pos.y < GOAL_H) return -sideSwap;
+  return 0;
+}
+
+function scoreGoal(team) {
+  const scorer = ball.lastKicker;
+  if (team === 1) match.scoreHome++; else match.scoreAway++;
+  updateScore();
+  showBanner('GOAL!', scorer ? scorer.name.toUpperCase() + ' · ALEX ' + match.scoreHome + ' - ' + match.scoreAway + ' NILE' : '');
+  if (scorer) {
+    scorer.celebT = 2.6;
+    for (const q of players) {
+      if (q.team === scorer.team && q !== scorer && !q.off) {
+        q.celebrateT = 2.6;
+        q.celebTarget = scorer;
+      }
+    }
+  }
+  match.goalCam = 1.9;
+  match.goalScorer = scorer;
+  match.crowdSurge = 1.6;
+  sfx.goal();
+  match.phase = 'kickoff';
+  match.goalFlash = 0.9;
+  match.restartTimer = 2.4;
+  ball.owner = null; ball.vel.set(0, 0, 0);
+  ball.pos.set(0, BALL_R, 0);
+  resetPositions(team === 1 ? -1 : 1);
+}
+
+/* ---------------------------------------------------------
+   restarts: throw-ins, corners, goal kicks
+   --------------------------------------------------------- */
+let restart = null;   // { type, team, x, z, t }
+
+function teamName(t) { return t === 1 ? 'ALEX' : 'NILE'; }
+
+function beginRestart(type, team, x, z) {
+  pendingOffside = null;
+  restart = { type, team, x, z, t: type === 'throw' ? 1.0 : 1.35 };
+  ball.owner = null;
+  ball.vel.set(0, 0, 0);
+  ball.pos.set(x, BALL_R, z);
+  ball.cooldown = 2.2;
+  ball.lastKicker = null;
+  match.lastTouchTeam = team;
+  const label = type === 'throw' ? 'Throw-in' : type === 'corner' ? 'Corner'
+    : type === 'goalkick' ? 'Goal kick' : type === 'penalty' ? 'Penalty' : 'Free kick';
+  showHint(label + ' ' + teamName(team), 1500);
+}
+
+function runRestart(dt) {
+  if (!restart) return;
+  restart.t -= dt;
+  const taker = nearestToBall(restart.team);
+  if (taker) {
+    const side = restart.type === 'corner' ? 0.9 : 0.8;
+    const tx = restart.x - Math.sign(restart.x || 1) * side;
+    const tz = restart.z - Math.sign(restart.z || 1) * (restart.type === 'goalkick' ? 0 : side);
+    steerTo(taker, tx, tz, 1.05, dt);
+    integrate(taker, dt);
+  }
+  if (restart.t > 0) return;
+  const r = restart;
+  restart = null;
+  if (!taker) { ball.cooldown = 0.3; return; }
+  taker.pos.set(r.x - Math.sign(r.x || 1) * 0.7, 0, r.z - Math.sign(r.z || 1) * (r.type === 'goalkick' ? 0 : 0.7));
+  taker.facing.set(side(r.team), 0, 0);
+  if (r.type === 'goalkick') {
+    const gk = players.find(q => q.team === r.team && q.role === 'GK' && !q.off);
+    if (gk) { gk.pos.set(r.x, 0, r.z); giveBall(gk); gk.holdTimer = 0; }
+    else { giveBall(taker); keeperDistribute(taker); }
+    ball.cooldown = 0.5;
+    return;
+  }
+  giveBall(taker);
+  ball.cooldown = 0.35;
+  if (r.type === 'penalty') {
+    penalty = { p: taker, t: 0.9 };
+    ball.cooldown = 1.4;
+    return;
+  }
+  // a throw is lofted into the nearest teammate, a corner is whipped into the box
+  const mate = nearestTeammate(taker);
+  if (r.type === 'throw') {
+    const dir = mate ? new THREE.Vector3(mate.pos.x - ball.pos.x, 0, mate.pos.z - ball.pos.z).normalize()
+                     : new THREE.Vector3(side(r.team), 0, 0);
+    kickInDirection(dir, 13, 3.4, taker);
+  } else {
+    const target = new THREE.Vector3(side(r.team) * (HL - 9), 0, (Math.random() - 0.5) * 10);
+    ballTo(target, 21, 4.6, taker);
+  }
+  ball.cooldown = 0.6;
+}
+
+function nearestTeammate(p) {
+  let best = null, bd = 1e9;
+  for (const q of players) {
+    if (q.team !== p.team || q === p || q.off || q.role === 'GK') continue;
+    const d = q.pos.distanceTo(p.pos);
+    if (d < bd) { bd = d; best = q; }
+  }
+  return best;
+}
+
+/* a wall of three, 9.15 m from the ball, between it and the goal */
+function placeWall(defTeam, at) {
+  const goalX = -side(defTeam) * HL;
+  const dir = new THREE.Vector3(goalX - at.x, 0, -at.z);
+  if (dir.lengthSq() < 0.01) return;
+  dir.normalize();
+  const perp = new THREE.Vector3(-dir.z, 0, dir.x);
+  const men = players
+    .filter(q => q.team === defTeam && q.role !== 'GK' && !q.off && q.down <= 0)
+    .sort((a, b) => a.pos.distanceTo(at) - b.pos.distanceTo(at))
+    .slice(0, 3);
+  men.forEach((q, i) => {
+    const off = (i - 1) * 0.85;
+    q.pos.set(at.x + dir.x * 9.15 + perp.x * off, 0, at.z + dir.z * 9.15 + perp.z * off);
+    q.vel.set(0, 0, 0);
+    q.facing.set(-dir.x, 0, -dir.z);
+  });
+}
+
+let penalty = null;   // { p, t }
+
+function awardPenalty(team, goalX) {
+  const spotX = goalX - Math.sign(goalX) * 11;
+  beginRestart('penalty', team, spotX, 0);
+  showBanner('PENALTY', teamName(team));
+  sfx.whistle();
+  sfx.lift(0.2);
+}
+
+function outOfPlay() {
+  const overX = Math.abs(ball.pos.x) > HL + 0.4;
+  const overZ = Math.abs(ball.pos.z) > HW + 0.4;
+  if (!overX && !overZ) return;
+  if (overX && Math.abs(ball.pos.z) < GOAL_W / 2 && ball.pos.y < GOAL_H) return;   // goal handles it
+  const last = match.lastTouchTeam || 1;
+  if (overZ) {
+    // touchline: throw-in to the other side, from where it crossed
+    const z = Math.sign(ball.pos.z) * (HW - 0.3);
+    const x = THREE.MathUtils.clamp(ball.pos.x, -HL + 1.5, HL - 1.5);
+    beginRestart('throw', -last, x, z);
+    return;
+  }
+  const endSign = Math.sign(ball.pos.x);
+  const attTeam = endSign * sideSwap;          // the side attacking that end
+  const defTeam = -attTeam;
+  if (last === defTeam) {
+    const z = Math.sign(ball.pos.z || 1) * (HW - 0.4);
+    beginRestart('corner', attTeam, endSign * (HL - 0.4), z);
+  } else {
+    beginRestart('goalkick', defTeam, endSign * (HL - 5.5), 0);
+  }
+}
+
+/* ---------------------------------------------------------
+   offside
+   --------------------------------------------------------- */
+function isOffside(passer, receiver) {
+  if (!receiver || receiver.team !== passer.team) return false;
+  if (match.phase !== 'play' || restart || freeKick || penalty) return false;  // never from a restart
+  const dir = side(passer.team);
+  const recX = receiver.pos.x * dir;
+  if (recX < 0.5) return false;                     // own half is never offside
+  if (recX <= ball.pos.x * dir + 0.35) return false; // level with or behind the ball is onside
+  const defs = players.filter(o => o.team !== passer.team && !o.off)
+    .map(o => o.pos.x * dir).sort((a, b) => b - a);
+  if (defs.length < 2) return false;
+  const secondLast = defs[1];
+  return recX > secondLast + 0.5;
+}
+
+/* the flag only goes up when the offside player actually plays the ball */
+function callOffside(team, receiver) {
+  showBanner('OFFSIDE', receiver.name.toUpperCase() + ' · ' + teamName(-team) + ' FREE KICK');
+  sfx.whistle();
+  pendingOffside = null;
+  const defTeam = -team;
+  ball.owner = null;
+  ball.vel.set(0, 0, 0);
+  ball.pos.set(receiver.pos.x, BALL_R, receiver.pos.z);
+  ball.cooldown = 1.4;
+  ball.lastKicker = null;
+  match.lastTouchTeam = defTeam;
+  const taker = nearestToBall(defTeam);
+  if (taker) { taker.pos.set(receiver.pos.x - defTeam * 0.8, 0, receiver.pos.z); giveBall(taker); }
+}
+
+/* ---------------------------------------------------------
+   cards
+   --------------------------------------------------------- */
+function statsHtml() {
+  const st = match.stats;
+  const total = Math.max(1, st.possH + st.possA);
+  const ph = Math.round(st.possH / total * 100);
+  const row = (label, a, b) => '<div class="srow"><b>' + a + '</b><span>' + label + '</span><b>' + b + '</b></div>';
+  return row('POSSESSION', ph + '%', (100 - ph) + '%')
+    + '<div class="sbar"><i style="width:' + ph + '%"></i></div>'
+    + row('SHOTS', st.shotsH, st.shotsA)
+    + row('FOULS', st.foulsH, st.foulsA)
+    + row('CARDS', st.cardsH, st.cardsA)
+    + row('GOALS', match.scoreHome, match.scoreAway);
+}
+
+function showCard(p, colour) {
+  const el = document.getElementById('card');
+  const txt = document.getElementById('cardtext');
+  if (!el || !txt) return;
+  el.classList.remove('yellow', 'red');
+  el.classList.add(colour, 'show');
+  txt.textContent = colour === 'red' ? 'RED CARD · ' + p.name : 'YELLOW CARD · ' + p.name;
+  clearTimeout(showCard._t);
+  showCard._t = setTimeout(() => el.classList.remove('show'), 1900);
+}
+
+function sendOff(p, cardShown) {
+  p.off = true;
+  if (p.mesh) p.mesh.visible = false;
+  if (!cardShown) showCard(p, 'red');
+  sfx.whistle();
+  if (p === controlled) switchPlayer();
+}
+
+function bookPlayer(p, fromBehind) {
+  if (p.team === 1) match.stats.cardsH++; else match.stats.cardsA++;
+  p.yellows = (p.yellows || 0) + 1;
+  if (p.yellows >= 2) {
+    // second caution: the yellow is shown, then the red
+    showCard(p, 'yellow');
+    setTimeout(() => sendOff(p, true), 850);
+    return;
+  }
+  showCard(p, 'yellow');
+}
+
+/* serious foul play: a reckless challenge from behind gets a straight red */
+function straightRed(p) {
+  if (p.team === 1) match.stats.cardsH++; else match.stats.cardsA++;
+  showCard(p, 'red');
+  setTimeout(() => sendOff(p, true), 850);
+}
+
+/* ---------------------------------------------------------
+   audio (synthesised, no assets)
+   --------------------------------------------------------- */
+const sfx = (() => {
+  let ctx = null, crowd = null, crowdGain = null, master = null, noiseBuf = null;
+  function ensure() {
+    if (ctx) return ctx;
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return null;
+    ctx = new AC();
+    master = ctx.createGain();
+    master.gain.value = SETTINGS.sound ? SETTINGS.volume : 0;
+    master.connect(ctx.destination);
+    // noise buffer
+    const len = ctx.sampleRate * 2;
+    noiseBuf = ctx.createBuffer(1, len, ctx.sampleRate);
+    const d = noiseBuf.getChannelData(0);
+    let last = 0;
+    for (let i = 0; i < len; i++) { const w = Math.random() * 2 - 1; last = (last + 0.02 * w) / 1.02; d[i] = last * 3.2; }
+    // crowd bed
+    crowd = ctx.createBufferSource();
+    crowd.buffer = noiseBuf; crowd.loop = true;
+    const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 780;
+    crowdGain = ctx.createGain(); crowdGain.gain.value = 0.16;
+    crowd.connect(lp); lp.connect(crowdGain); crowdGain.connect(master);
+    try { crowd.start(); } catch (e) {}
+    loadSamples();
+    return ctx;
+  }
+  function resume() { ensure(); if (ctx && ctx.state === 'suspended') ctx.resume(); }
+
+  /* real recorded sound effects (Mixkit, mixkit.co) with the synth as fallback */
+  const SAMPLE_URLS = { kick: './assets/sfx/kick.mp3', bounce: './assets/sfx/bounce.mp3',
+    whistle: './assets/sfx/whistle.mp3', crowd: './assets/sfx/crowd.mp3', cheer: './assets/sfx/cheer.mp3' };
+  const buffers = {};
+  let samplesStarted = false;
+  function startCrowdLoop(buf) {
+    try { if (crowd) { crowd.stop(); crowd.disconnect(); } } catch (e) {}
+    crowd = ctx.createBufferSource(); crowd.buffer = buf; crowd.loop = true;
+    crowdGain = ctx.createGain(); crowdGain.gain.value = 0.2;
+    crowd.connect(crowdGain); crowdGain.connect(master);
+    try { crowd.start(); } catch (e) {}
+  }
+  function loadSamples() {
+    if (samplesStarted) return;
+    samplesStarted = true;
+    for (const k in SAMPLE_URLS) {
+      fetch(SAMPLE_URLS[k]).then(r => r.arrayBuffer()).then(b => ctx.decodeAudioData(b)).then(buf => {
+        buffers[k] = buf;
+        if (k === 'crowd') startCrowdLoop(buf);
+      }).catch(() => {});
+    }
+  }
+  function play(name, gain, rate) {
+    if (!ctx || !SETTINGS.sound || !buffers[name]) return false;
+    const s = ctx.createBufferSource(); s.buffer = buffers[name];
+    if (rate) s.playbackRate.value = rate;
+    const g = ctx.createGain(); g.gain.value = gain;
+    s.connect(g); g.connect(master); s.start();
+    return true;
+  }
+  function setVol() { if (master) master.gain.value = SETTINGS.sound ? SETTINGS.volume : 0; }
+  function burst(freq, dur, type, gain, slide) {
+    if (!ctx || !SETTINGS.sound) return;
+    const o = ctx.createOscillator(), g = ctx.createGain();
+    o.type = type || 'sine'; o.frequency.value = freq;
+    if (slide) o.frequency.exponentialRampToValueAtTime(Math.max(40, slide), ctx.currentTime + dur);
+    g.gain.setValueAtTime(gain, ctx.currentTime);
+    g.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + dur);
+    o.connect(g); g.connect(master); o.start(); o.stop(ctx.currentTime + dur + 0.02);
+  }
+  function noise(dur, gain, freq) {
+    if (!ctx || !SETTINGS.sound || !noiseBuf) return;
+    const s = ctx.createBufferSource(); s.buffer = noiseBuf;
+    const f = ctx.createBiquadFilter(); f.type = 'bandpass'; f.frequency.value = freq || 900;
+    const g = ctx.createGain(); g.gain.setValueAtTime(gain, ctx.currentTime);
+    g.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + dur);
+    s.connect(f); f.connect(g); g.connect(master);
+    s.start(); s.stop(ctx.currentTime + dur + 0.02);
+  }
+  return {
+    resume, setVol,
+    ui() { if (!SETTINGS.sound) return; burst(660, 0.05, 'sine', 0.05, 900); },
+    lift(amount) {
+      if (!ctx || !SETTINGS.sound || !crowdGain) return;
+      const t = ctx.currentTime;
+      crowdGain.gain.cancelScheduledValues(t);
+      crowdGain.gain.setValueAtTime(crowdGain.gain.value, t);
+      crowdGain.gain.linearRampToValueAtTime(Math.min(0.5, 0.16 + (amount || 0.12)), t + 0.25);
+      crowdGain.gain.linearRampToValueAtTime(0.16, t + 1.8);
+    },
+    kick(power) {
+      if (!SETTINGS.sound) return;
+      if (play('kick', Math.min(0.85, 0.3 + power * 0.014), 0.92 + Math.random() * 0.22)) return;
+      noise(0.09, Math.min(0.5, 0.14 + power * 0.012), 620); burst(150, 0.07, 'triangle', 0.12, 70);
+    },
+    bounce() {
+      if (!SETTINGS.sound) return;
+      if (play('bounce', 0.35, 0.95 + Math.random() * 0.2)) return;
+      burst(180, 0.06, 'sine', 0.07, 90);
+    },
+    whistle() {
+      if (!SETTINGS.sound) return;
+      if (play('whistle', 0.6)) return;
+      burst(2100, 0.28, 'square', 0.06, 2400);
+    },
+    goal() {
+      if (!SETTINGS.sound) return;
+      play('cheer', 0.85);
+      burst(520, 0.5, 'sawtooth', 0.08, 900);
+      if (crowdGain) {
+        const t = ctx.currentTime;
+        crowdGain.gain.cancelScheduledValues(t);
+        crowdGain.gain.setValueAtTime(crowdGain.gain.value, t);
+        crowdGain.gain.linearRampToValueAtTime(0.5, t + 0.35);
+        crowdGain.gain.linearRampToValueAtTime(0.16, t + 3.2);
+      }
+    }
+  };
+})();
+
+/* ---------------------------------------------------------
+   HUD helpers
+   --------------------------------------------------------- */
+const elScore = document.getElementById('score');
+const elClock = document.getElementById('clock');
+const elBanner = document.getElementById('banner');
+const elBannerMain = document.getElementById('bannermain');
+const elBannerSub = document.getElementById('bannersub');
+const elHint = document.getElementById('hint');
+const elStam = document.getElementById('stamfill');
+const elFps = document.getElementById('fps');
+const miniCv = document.getElementById('minicv');
+const miniCtx = miniCv.getContext('2d');
+let hintTimer = 0, bannerTimer = 0;
+
+function updateScore() { elScore.textContent = match.scoreHome + ' - ' + match.scoreAway; }
+function showHint(text, ms) { elHint.textContent = text; elHint.classList.add('show'); hintTimer = (ms || 1500) / 1000; }
+function showBanner(text, sub) {
+  elBannerMain.textContent = text;
+  elBannerSub.textContent = sub || '';
+  elBanner.classList.add('show');
+  bannerTimer = sub ? 2.0 : 1.5;
+}
+
+function clockText() {
+  const t = Math.min(match.clock, HALF_SECONDS);
+  const mm = String(Math.floor(t / 60)).padStart(2, '0');
+  const ss = String(Math.floor(t % 60)).padStart(2, '0');
+  return mm + ':' + ss;
+}
+
+function drawMini() {
+  const W = miniCv.width, H = miniCv.height;
+  miniCtx.clearRect(0, 0, W, H);
+  miniCtx.fillStyle = 'rgba(14,44,26,.85)';
+  miniCtx.fillRect(0, 0, W, H);
+  miniCtx.strokeStyle = 'rgba(200,225,255,.45)'; miniCtx.lineWidth = 1;
+  miniCtx.strokeRect(3, 3, W - 6, H - 6);
+  miniCtx.beginPath(); miniCtx.moveTo(W / 2, 3); miniCtx.lineTo(W / 2, H - 3); miniCtx.stroke();
+  miniCtx.beginPath(); miniCtx.arc(W / 2, H / 2, 9, 0, Math.PI * 2); miniCtx.stroke();
+  const px = (x) => 4 + ((x + HL) / PITCH_L) * (W - 8);
+  const pz = (z) => 4 + ((z + HW) / PITCH_W) * (H - 8);
+  for (const p of players) {
+    miniCtx.fillStyle = p.team === 1 ? '#3b8cff' : '#ffffff';
+    if (p === controlled) miniCtx.fillStyle = '#ffd24a';
+    miniCtx.beginPath(); miniCtx.arc(px(p.pos.x), pz(p.pos.z), p === controlled ? 2.6 : 1.9, 0, Math.PI * 2); miniCtx.fill();
+  }
+  miniCtx.fillStyle = '#ffef9f';
+  miniCtx.beginPath(); miniCtx.arc(px(ball.pos.x), pz(ball.pos.z), 2.1, 0, Math.PI * 2); miniCtx.fill();
+}
+
+/* ---------------------------------------------------------
+   input
+   --------------------------------------------------------- */
+const input = { x: 0, y: 0, sprint: false };
+const keys = {};
+function anyInput() {
+  if (charge && charge.on) return true;
+  if (Math.hypot(input.x, input.y) > 0.22) return true;
+  for (const k of ['w', 'a', 's', 'd', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright', ' ',
+                   'j', 'k', 'l', 'q', 'e', 'r', 't', 'g']) if (keys[k]) return true;
+  return false;
+}
+let stickActive = false, stickId = null, stickBase = { x: 0, y: 0 };
+const stickEl = document.getElementById('stick');
+const knobEl = document.getElementById('knob');
+const stickZone = document.getElementById('stickzone');
+
+function restStick() {
+  if (!touchOn()) { stickEl.style.display = 'none'; return; }
+  const w = window.innerWidth, h = window.innerHeight;
+  stickEl.style.display = 'block';
+  stickEl.style.left = Math.round(Math.min(112, w * 0.22)) + 'px';
+  stickEl.style.top = Math.round(h < 480 ? h - 152 : h - Math.min(126, h * 0.16)) + 'px';
+  knobEl.style.transform = 'translate(-50%,-50%)';
+}
+
+function setStick(cx, cy) {
+  stickEl.style.display = 'block';
+  stickEl.style.left = cx + 'px';
+  stickEl.style.top = cy + 'px';
+}
+function moveKnob(dx, dy) {
+  const max = 46;
+  const d = Math.hypot(dx, dy);
+  const k = d > max ? max / d : 1;
+  knobEl.style.transform = `translate(calc(-50% + ${dx * k}px), calc(-50% + ${dy * k}px))`;
+  input.x = (dx * k) / max;
+  input.y = -(dy * k) / max;
+}
+
+stickZone.addEventListener('pointerdown', (e) => {
+  sfx.resume();
+  stickActive = true; stickId = e.pointerId;
+  stickBase = { x: e.clientX, y: e.clientY };
+  setStick(e.clientX, e.clientY);
+  stickZone.setPointerCapture(e.pointerId);
+});
+stickZone.addEventListener('pointermove', (e) => {
+  if (!stickActive || e.pointerId !== stickId) return;
+  moveKnob(e.clientX - stickBase.x, e.clientY - stickBase.y);
+});
+function endStick(e) {
+  if (!stickActive || (e && e.pointerId !== stickId)) return;
+  stickActive = false; stickId = null;
+  knobEl.style.transform = 'translate(-50%,-50%)';
+  input.x = 0; input.y = 0;
+  restStick();
+}
+stickZone.addEventListener('pointerup', endStick);
+stickZone.addEventListener('pointercancel', endStick);
+
+/* ---------- contextual control sets ----------
+   The pad shows one set at a time: attack (shoot / pass / through / sprint / switch)
+   or defend (tackle / sprint / switch). Possession has to hold for MODE_CONFIRM
+   seconds before the layout flips, so a loose ball cannot make it flicker. */
+const buttonsEl = document.getElementById('buttons');
+const modeChip = document.getElementById('modechip');
+let uiMode = 'attack';
+let freeKick = null;   // { t, team } restart after a foul
+let modeLock = 0;
+let modeTeam = 0, modeConfirm = 0;
+const MODE_CONFIRM = 0.4;
+
+const ctlStripEl = document.getElementById('ctlstrip');
+function drawCtlStrip() {
+  if (!ctlStripEl) return;
+  const touch = touchOn();
+  const atk = uiMode === 'attack';
+  const chip = (k, label) => k ? `<span class="chip"><b>${k}</b>${label}</span>` : `<span class="chip">${label}</span>`;
+  let html = `<span class="chip mode">${atk ? 'ATTACK' : 'DEFEND'}</span>`;
+  if (touch) {
+    html += atk
+      ? chip(null, 'SHOOT') + chip(null, 'PASS') + chip(null, 'THRU') + chip(null, 'SPRINT') + chip(null, 'SWIPE ↑ RAINBOW')
+      : chip(null, 'TACKLE') + chip(null, 'SPRINT') + chip(null, 'SWITCH');
+  } else {
+    html += atk
+      ? chip('K', 'SHOOT') + chip('J', 'PASS') + chip('L', 'THRU') + chip('SPACE', 'SPRINT') + chip('Q', 'SWITCH') + chip('R', 'RAINBOW')
+      : chip('E', 'TACKLE') + chip('SPACE', 'SPRINT') + chip('Q', 'SWITCH');
+  }
+  ctlStripEl.innerHTML = html;
+}
+
+function applyMode() {
+  buttonsEl.classList.toggle('attack', uiMode === 'attack');
+  buttonsEl.classList.toggle('defend', uiMode === 'defend');
+  if (modeChip) modeChip.textContent = uiMode === 'attack' ? 'ATTACK' : 'DEFEND';
+  drawCtlStrip();
+  modeLock = 0.18;   // ignore a stray tap on the button that just appeared
+}
+
+function updateMode(dt) {
+  if (modeLock > 0) modeLock = Math.max(0, modeLock - dt);
+  let t = 0;
+  if (ball.owner) t = ball.owner.team;
+  else if (match.lastTouchTeam) t = match.lastTouchTeam;
+  if (t !== modeTeam) {
+    modeConfirm += dt;
+    if (modeConfirm >= MODE_CONFIRM) { modeTeam = t; modeConfirm = 0; }
+  } else modeConfirm = 0;
+  const next = modeTeam === -1 ? 'defend' : 'attack';
+  if (next !== uiMode) { uiMode = next; applyMode(); }
+}
+
+function bindBtn(id, onDown, onUp) {
+  const el = document.getElementById(id);
+  el.addEventListener('pointerdown', (e) => { e.preventDefault(); if (modeLock > 0) return; sfx.resume(); el.classList.add('on'); onDown && onDown(); });
+  const up = (e) => { el.classList.remove('on'); onUp && onUp(); };
+  el.addEventListener('pointerup', up);
+  el.addEventListener('pointercancel', up);
+  el.addEventListener('pointerleave', up);
+}
+
+/* press and hold to charge power, release to play the ball */
+const charge = { on: false, t: 0, kind: null };
+const CHARGE_MAX = 0.9;
+const powerEl = document.getElementById('power');
+function startCharge(kind) {
+  if (charge.on || controlled.down > 0) return;
+  charge.on = true; charge.t = 0; charge.kind = kind;
+  if (powerEl) { powerEl.classList.add('show'); powerEl.firstElementChild.style.width = '0%'; }
+}
+function releaseCharge() {
+  if (!charge.on) return;
+  const mul = 0.5 + Math.min(1, charge.t / CHARGE_MAX) * 0.7;
+  const kind = charge.kind;
+  charge.on = false; charge.kind = null;
+  if (powerEl) powerEl.classList.remove('show');
+  if (kind === 'shoot') {
+    if (ball.owner === controlled) shoot(controlled, mul);
+    else if (controlled.pos.distanceTo(ball.pos) < 2.2) { giveBall(controlled); shoot(controlled, mul); }
+  } else if (kind === 'pass') {
+    if (ball.owner === controlled) pass(controlled, false, mul);
+  } else if (kind === 'through') {
+    if (ball.owner === controlled) pass(controlled, true, mul);
+  }
+}
+bindBtn('bShoot', () => startCharge('shoot'), () => releaseCharge());
+bindBtn('bPass', () => startCharge('pass'), () => releaseCharge());
+bindBtn('bThrough', () => startCharge('through'), () => releaseCharge());
+/* SPRINT is the big button now: hold to sprint, and a short tap switches player
+   when he is not on the ball. The switch fires on release so a sprint hold can
+   never switch by accident, and it never fires while he has the ball. */
+const sprintPress = { on: false, t: 0 };
+bindBtn('bSprint',
+  () => { sprintPress.on = true; sprintPress.t = performance.now(); input.sprint = true; },
+  () => {
+    const held = sprintPress.on ? (performance.now() - sprintPress.t) / 1000 : 0;
+    sprintPress.on = false;
+    input.sprint = false;
+    if (held > 0 && held < 0.3 && ball.owner !== controlled) switchPlayer();
+  });
+bindBtn('bSwitch', () => switchPlayer());
+/* TACKLE: tap for a standing tackle, hold past 0.3 s for a hard tackle */
+const tackleHold = { on: false, t: 0 };
+bindBtn('bTackle',
+  () => { tackleHold.on = true; tackleHold.t = performance.now(); },
+  () => {
+    if (!tackleHold.on) return;
+    tackleHold.on = false;
+    const held = (performance.now() - tackleHold.t) / 1000;
+    if (held >= 0.3) hardTackle(); else doTackle();
+  });
+
+function switchPlayer() {
+  const pool = homeTeam.filter(p => p !== controlled && p.role !== 'GK' && p.down <= 0 && !p.off);
+  if (!pool.length) return;
+  // nearest to the ball, with a nudge toward players goal-side of it (relevant to the play)
+  let best = null, bs = 1e9;
+  for (const p of pool) {
+    const dBall = p.pos.distanceTo(ball.pos);
+    const goalSide = p.pos.x < ball.pos.x ? 0 : 7;
+    const s = dBall + goalSide;
+    if (s < bs) { bs = s; best = p; }
+  }
+  if (best) { setControlled(best); showHint('Switched to ' + best.name, 800); }
+}
+
+function hardTackle() {
+  const p = controlled;
+  if (p.down > 0 || p.tackleCd > 0) return;
+  if (p.stamina < 0.2) { showHint('Too tired to slide in', 900); return; }
+  p.tackleCd = 1.05;
+  p.stamina = Math.max(0, p.stamina - 0.24);
+  const target = ball.owner;
+  const dir = new THREE.Vector3(ball.pos.x - p.pos.x, 0, ball.pos.z - p.pos.z);
+  if (dir.lengthSq() > 0.001) dir.normalize();
+  p.vel.addScaledVector(dir, 14);
+  if (target && target.team !== p.team && p.pos.distanceTo(target.pos) < 3.0) {
+    const toTackler = new THREE.Vector3(p.pos.x - target.pos.x, 0, p.pos.z - target.pos.z);
+    if (toTackler.lengthSq() > 0.001) toTackler.normalize();
+    const fromBehind = toTackler.dot(target.facing) < -0.15;
+    if (Math.random() < (fromBehind ? 0.34 : 0.13)) {
+      // foul: both down, ball stopped at the spot, free kick to the side that was fouled
+      target.down = 1.15; target.vel.set(0, 0, 0);
+      p.down = 1.35; p.vel.set(0, 0, 0);
+      ball.owner = null; ball.vel.set(0, 0, 0);
+      ball.pos.set(target.pos.x, BALL_R, target.pos.z);
+      ball.cooldown = 1.3;
+      match.lastTouchTeam = target.team;
+      const ownGoalX = -side(p.team) * HL;
+      const inBox = Math.abs(target.pos.x - ownGoalX) < 16.5 && Math.abs(target.pos.z) < 20.16;
+      const r = Math.random();
+      if (fromBehind && r < 0.12) straightRed(p);           // serious foul play
+      else if (r < (fromBehind ? 0.6 : 0.3)) bookPlayer(p, fromBehind);
+      if (inBox) {
+        awardPenalty(target.team, ownGoalX);
+      } else {
+        if (p.team === 1) match.stats.foulsH++; else match.stats.foulsA++;
+      freeKick = { t: 1.2, team: target.team };
+        showHint('FOUL — free kick ' + (target.team === 1 ? 'ALEX' : 'NILE'), 1400);
+        sfx.whistle();
+        placeWall(target.team, ball.pos);
+      }
+    } else if (Math.random() < 0.78) {
+      giveBall(p);
+      target.down = 1.7; target.vel.set(0, 0, 0); target.kickCd = 0.8;
+      showHint('Hard tackle won', 900);
+    } else {
+      target.kickCd = 0.15;
+      p.down = 1.1;
+      showHint('Slid past him', 800);
+    }
+  } else if (!target && p.pos.distanceTo(ball.pos) < 2.4) {
+    giveBall(p);
+  } else {
+    p.down = 0.9;   // went to ground for nothing
+    showHint('Nothing there', 700);
+  }
+}
+
+function doTackle() {
+  if (controlled.down > 0 || controlled.tackleCd > 0) return;
+  controlled.tackleCd = 0.6;
+  const target = ball.owner;
+  const dir = new THREE.Vector3(ball.pos.x - controlled.pos.x, 0, ball.pos.z - controlled.pos.z);
+  if (dir.lengthSq() > 0.001) dir.normalize();
+  controlled.vel.addScaledVector(dir, 9);
+  if (target && target.team !== controlled.team && controlled.pos.distanceTo(target.pos) < 2.5) {
+    if (Math.random() < 0.8) {
+      giveBall(controlled);
+      target.down = 1.35; target.vel.set(0, 0, 0); target.kickCd = 0.7;
+      showHint('Tackle won', 800);
+    } else {
+      target.kickCd = 0.2;
+      controlled.down = 0.9;
+      showHint('Tackle missed', 700);
+    }
+  } else if (!target && controlled.pos.distanceTo(ball.pos) < 2.0) {
+    giveBall(controlled);
+  }
+}
+
+/* ---------------------------------------------------------
+   skill moves (swipe up = rainbow flick, swipe down = spin,
+   tap on the pitch = knock the ball forward)
+   --------------------------------------------------------- */
+let flickOwner = null, flickCollectT = 0;   // who flicked it, and when he should have caught up with it
+
+function rainbowFlick() {
+  const p = controlled;
+  if (ball.owner !== p || p.down > 0) return;
+  const dir = new THREE.Vector3(p.facing.x, 0, p.facing.z);
+  if (dir.lengthSq() < 0.001) dir.set(p.team, 0, 0);
+  dir.normalize();
+  // the nearest defender standing in his way: the ball has to clear him
+  let def = null, dd = 1e9;
+  for (const q of players) {
+    if (q.team === p.team || q.off || q.down > 0) continue;
+    const rx = q.pos.x - p.pos.x, rz = q.pos.z - p.pos.z;
+    const fwd = rx * dir.x + rz * dir.z;
+    const lat = Math.abs(-rx * dir.z + rz * dir.x);
+    const d = Math.hypot(rx, rz);
+    if (fwd > 0.3 && fwd < 8 && lat < 3.2 && d < dd) { dd = d; def = q; }
+  }
+  const carry = def ? Math.min(6.2, Math.max(2.8, dd + 1.6)) : 4.4;
+  const flight = 1.4;                          // long enough to arc over heads and come down
+  const vy = 0.5 * GRAVITY * flight;           // apex 2.4 m: over his head and the defender's
+  const vx = ((carry + 0.6) / flight) * 1.34;  // the air drag eats a third of it
+  ball.owner = null;
+  ball.lastKicker = p;
+  ball.cooldown = flight + 0.45;  // nobody can pluck it out of the air or off his toes
+  // the ball starts behind his heel, so it visibly travels from behind him to in front
+  ball.pos.set(p.pos.x - dir.x * 0.45, 0.32, p.pos.z - dir.z * 0.45);
+  ball.pos.y = 0.32;
+  ball.vel.set(dir.x * vx, vy, dir.z * vx);
+  p.flickT = 0.7;
+  p.facing.copy(dir);                          // he keeps facing the goal
+  p.autoT = flight;                            // and runs on round to collect it
+  p.autoV = { x: dir.x * (vx * 0.78), z: dir.z * (vx * 0.78) };
+  p.autoCollect = flight + 0.25;
+  flickOwner = p;
+  flickCollectT = flight + 0.05;   // he gets there as it lands, before anyone else can
+  p.vel.set(dir.x * vx, 0, dir.z * vx);
+  if (def) { def.kickCd = 0.9; def.vel.multiplyScalar(0.2); }
+  showHint('Rainbow flick', 1000);
+  sfx.kick(11);
+}
+
+function spinTurn() {
+  const p = controlled;
+  if (ball.owner !== p || p.down > 0) return;
+  p.facing.multiplyScalar(-1);
+  p.spinT = 0.4;
+  p.vel.set(p.facing.x * 6.5, 0, p.facing.z * 6.5);
+  showHint('Spin', 900);
+  sfx.kick(5);
+}
+
+function knockForward() {
+  const p = controlled;
+  if (ball.owner !== p || p.down > 0) return;
+  const dir = new THREE.Vector3(p.facing.x, 0, p.facing.z);
+  if (dir.lengthSq() < 0.001) dir.set(p.team, 0, 0);
+  dir.normalize();
+  ball.owner = null;
+  ball.lastKicker = p;
+  ball.cooldown = 0.26;
+  ball.pos.set(p.pos.x + dir.x * 0.5, BALL_R, p.pos.z + dir.z * 0.5);
+  ball.vel.set(dir.x * 10.5, 0.15, dir.z * 10.5);
+  p.vel.set(dir.x * 8.6, 0, dir.z * 8.6);
+  showHint('Knock on', 800);
+  sfx.kick(6);
+}
+
+/* gestures on the pitch itself; the stick and the buttons sit above the canvas
+   and swallow their own pointer events, so they never reach this */
+const swipe = { on: false, id: null, x0: 0, y0: 0, t0: 0 };
+const pitchEl = renderer.domElement;
+pitchEl.addEventListener('pointerdown', (e) => {
+  swipe.on = true; swipe.id = e.pointerId;
+  swipe.x0 = e.clientX; swipe.y0 = e.clientY; swipe.t0 = performance.now();
+});
+pitchEl.addEventListener('pointerup', (e) => {
+  if (!swipe.on || e.pointerId !== swipe.id) return;
+  swipe.on = false;
+  const dx = e.clientX - swipe.x0, dy = e.clientY - swipe.y0;
+  const dt = (performance.now() - swipe.t0) / 1000;
+  const dist = Math.hypot(dx, dy);
+  if (dist < 14 && dt < 0.4) { knockForward(); return; }
+  if (dist < 40 || dt > 0.8) return;
+  if (dy < -Math.abs(dx) * 0.7) rainbowFlick();
+  else if (dy > Math.abs(dx) * 0.7) spinTurn();
+});
+
+window.addEventListener('keydown', (e) => {
+  const k = e.key.toLowerCase();
+  if (['w', 'a', 's', 'd', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright', ' '].includes(k)) e.preventDefault();
+  const wasDown = keys[k];
+  keys[k] = true;
+  const KEY_KIND = { j: 'pass', k: 'shoot', l: 'through' };
+  if (KEY_KIND[k] && !wasDown) startCharge(KEY_KIND[k]);
+  if (k === 'q') switchPlayer();
+  if (k === 'r') rainbowFlick();
+  if (k === 't') spinTurn();
+  if (k === 'g') knockForward();
+  if (k === 'e') doTackle();
+  if (k === 'p') togglePause();
+  if (k === 'c') cycleCamera();
+});
+window.addEventListener('keyup', (e) => {
+  const k = e.key.toLowerCase();
+  keys[k] = false;
+  if (k === 'j' || k === 'k' || k === 'l') releaseCharge();
+});
+
+function readKeyboard(dt) {
+  let kx = 0, kz = 0;
+  if (keys['a'] || keys['arrowleft']) kx -= 1;
+  if (keys['d'] || keys['arrowright']) kx += 1;
+  if (keys['w'] || keys['arrowup']) kz -= 1;
+  if (keys['s'] || keys['arrowdown']) kz += 1;
+  if (kx || kz) {
+    const d = Math.hypot(kx, kz);
+    input.x = kx / d; input.y = -kz / d;
+    input.sprint = !!keys[' '] || input.sprint;
+    if (keys[' ']) input.sprint = true;
+  } else if (!stickActive) {
+    input.x = 0; input.y = 0;
+    // the SPRINT button keeps sprinting even when the stick is not being touched
+    input.sprint = !!keys[' '] || sprintPress.on;
+  }
+}
+
+/* ---------------------------------------------------------
+   controlled player
+   --------------------------------------------------------- */
+function updateControlled(dt) {
+  if (controlled.off) switchPlayer();
+  if (controlled.autoT > 0) {
+    controlled.autoT = Math.max(0, controlled.autoT - dt);
+    const moved = Math.hypot(input.x, input.y) > 0.25 || keys['w'] || keys['a'] || keys['s'] || keys['d'];
+    if (!moved && controlled.autoV) {
+      controlled.vel.x = controlled.autoV.x;
+      controlled.vel.z = controlled.autoV.z;
+      return;
+    }
+    controlled.autoT = 0;
+  }
+  // take control of the team-mate on the ball
+  if (ball.owner && ball.owner.team === 1 && ball.owner !== controlled) setControlled(ball.owner);
+
+  let mx = 0, mz = 0;
+  let kx = 0, kz = 0;
+  if (keys['a'] || keys['arrowleft']) kx -= 1;
+  if (keys['d'] || keys['arrowright']) kx += 1;
+  if (keys['w'] || keys['arrowup']) kz -= 1;
+  if (keys['s'] || keys['arrowdown']) kz += 1;
+  if (kx || kz) {
+    const d = Math.hypot(kx, kz);
+    mx = kx / d; mz = kz / d;
+  } else if (Math.abs(input.x) > 0.08 || Math.abs(input.y) > 0.08) {
+    mx = input.x; mz = -input.y;
+    const d = Math.hypot(mx, mz);
+    if (d > 1) { mx /= d; mz /= d; }
+  }
+
+  const sprinting = (input.sprint || keys[' ']) && (mx || mz) && controlled.stamina > 0.06;
+  const sp = controlled.speed * (sprinting ? 1.42 : 1) * (0.7 + 0.3 * controlled.stamina);
+
+  if (mx || mz) {
+    controlled.vel.x += (mx * sp - controlled.vel.x) * Math.min(1, dt * 9);
+    controlled.vel.z += (mz * sp - controlled.vel.z) * Math.min(1, dt * 9);
+  } else {
+    controlled.vel.multiplyScalar(Math.max(0, 1 - dt * 8));
+  }
+  controlled.stamina = THREE.MathUtils.clamp(controlled.stamina + (sprinting ? -dt * 0.09 : dt * 0.045), 0, 1);
+}
+
+/* ---------------------------------------------------------
+   match update
+   --------------------------------------------------------- */
+function updateMatch(dt) {
+  updateMode(dt);
+  if (match.phase === 'kickoff') {
+    match.restartTimer -= dt;
+    if (match.restartTimer <= 0) {
+      /* his kick off does not start until he actually plays the ball */
+      const hisKickoff = match.kickoffTeam === 1 && !match.started;
+      if (hisKickoff && !anyInput() && match.restartTimer > -15) {
+        if (!match.kickoffHint) {
+          match.kickoffHint = true;
+          showHint(touchOn() ? 'Your kick off — move or pass to start' : 'Your kick off — move or pass to start', 4000);
+        }
+      } else {
+        match.phase = 'play';
+        match.started = true;
+        sfx.whistle();
+        showBanner('KICK OFF');
+      }
+    }
+  }
+
+  if (match.phase === 'play') {
+    match.clock += dt;
+    if (match.half === 1 && match.clock >= HALF_SECONDS) {
+      match.clock = HALF_SECONDS;
+      match.phase = 'halftime';
+      document.getElementById('halfScore').textContent = match.scoreHome + ' - ' + match.scoreAway;
+      const hs = document.getElementById('halfStats');
+      if (hs) hs.innerHTML = statsHtml();
+      document.getElementById('ovHalf').classList.add('show');
+      sfx.whistle();
+    } else if (match.half === 2 && match.clock >= HALF_SECONDS * 2) {
+      match.clock = HALF_SECONDS * 2;
+      match.phase = 'fulltime';
+      document.getElementById('fullScore').textContent = match.scoreHome + ' - ' + match.scoreAway;
+      const fs = document.getElementById('fullStats');
+      if (fs) fs.innerHTML = statsHtml();
+      const d = match.scoreHome - match.scoreAway;
+      document.getElementById('fullLine').textContent = d === 0 ? 'A draw.' : (d > 0 ? 'Alexandria win.' : 'Nile Utd win.');
+      document.getElementById('ovFull').classList.add('show');
+      sfx.whistle();
+    }
+  }
+
+  if (match.goalCam > 0) match.goalCam = Math.max(0, match.goalCam - dt);
+  const active = match.phase === 'play' || match.phase === 'kickoff';
+  if (active) {
+    if (controlled.down > 0) switchPlayer();
+    updateControlled(dt);
+    updateKeepers(dt);
+    updateReferee(dt);
+    const waiting = match.phase === 'kickoff' && !match.started;
+    for (const p of players) {
+      if (p.kickCd > 0) p.kickCd -= dt;
+      if (p.tackleCd > 0) p.tackleCd -= dt;
+      if (waiting) {
+        // nobody moves and nobody can nick the ball before the whistle,
+        // except the team running to the scorer to celebrate
+        if (p.celebrateT > 0) thinkAI(p, dt);
+        else p.vel.multiplyScalar(Math.max(0, 1 - dt * 9));
+      } else if (p !== controlled) {
+        thinkAI(p, dt);
+      } else if (ball.owner !== p) {
+        // the controlled player stands still unless the user moves them
+      }
+      integrate(p, dt);
+    }
+    updateBallPhysics(dt);
+    if (!waiting) tryPossession(dt);
+    if (freeKick) {
+      freeKick.t -= dt;
+      if (freeKick.t <= 0) {
+        const taker = players
+          .filter(q => q.team === freeKick.team && q.role !== 'GK' && q.down <= 0)
+          .sort((a, b) => a.pos.distanceTo(ball.pos) - b.pos.distanceTo(ball.pos))[0];
+        if (taker) {
+          giveBall(taker);
+          match.lastTouchTeam = taker.team;
+          showHint('Free kick ' + (taker.team === 1 ? 'ALEX' : 'NILE'), 1000);
+        }
+        ball.cooldown = 0.3;
+        freeKick = null;
+      }
+    }
+    runRestart(dt);
+    if (penalty) {
+      penalty.t -= dt;
+      if (penalty.t <= 0) {
+        const shooter = penalty.p;
+        penalty = null;
+        if (ball.owner === shooter) { ball.cooldown = 0; shoot(shooter, 1.05); }
+      }
+    }
+    if (charge.on) {
+      charge.t += dt;
+      if (powerEl) powerEl.firstElementChild.style.width = Math.round(Math.min(1, charge.t / CHARGE_MAX) * 100) + '%';
+    }
+    if (pendingOffside) { pendingOffside.t -= dt; if (pendingOffside.t <= 0) pendingOffside = null; }
+    if (flickCollectT > 0) {
+      flickCollectT -= dt;
+      if (flickCollectT <= 0) {
+        if (flickOwner && !ball.owner && !flickOwner.off && flickOwner.down <= 0
+            && flickOwner.pos.distanceTo(ball.pos) < 3.8) {
+          giveBall(flickOwner);
+          setControlled(flickOwner);
+          match.lastTouchTeam = flickOwner.team;
+          showHint('Rainbow flick', 800);
+        }
+        flickOwner = null;
+      }
+    }
+    if (ball.owner) { if (ball.owner.team === 1) match.stats.possH += dt; else match.stats.possA += dt; }
+    const g = checkGoal();
+    if (g) scoreGoal(g);
+    else outOfPlay();
+  }
+
+}
+
+/* ---------------------------------------------------------
+   camera
+   --------------------------------------------------------- */
+let camMode = 'follow';
+const camPos = new THREE.Vector3(0, 34, 62);
+const camLook = new THREE.Vector3(0, 0, 0);
+
+function updateCamera(dt) {
+  if (app.screen === 'menu' || app.screen === 'intro') { cinematicCamera(dt); return; }
+  const aspect = window.innerWidth / window.innerHeight;
+  const portrait = aspect < 0.95;
+  const wantFov = portrait ? 62 : 48;
+  if (Math.abs(camera.fov - wantFov) > 0.01) { camera.fov = wantFov; camera.updateProjectionMatrix(); }
+  let target, look;
+
+  if (match.goalCam > 0 && match.goalScorer) {
+    // short cinematic beat on the scorer, then back to the match camera
+    const s = match.goalScorer;
+    const a = match.goalCam * 1.7;
+    target = new THREE.Vector3(s.pos.x + Math.cos(a) * 11, 6.5, s.pos.z + Math.sin(a) * 11);
+    look = new THREE.Vector3(s.pos.x, 1.4, s.pos.z);
+    const kk = 1 - Math.pow(0.01, dt);
+    camPos.lerp(target, kk); camLook.lerp(look, kk);
+    camera.position.copy(camPos);
+    camera.lookAt(camLook);
+    return;
+  }
+
+  if (camMode === 'broadcast') {
+    // side-on, the way a match is filmed
+    const bx = THREE.MathUtils.clamp(ball.pos.x * 0.55 + controlled.pos.x * 0.45, -HL + 10, HL - 10);
+    target = new THREE.Vector3(bx, portrait ? 34 : 26, HW + (portrait ? 16 : 8));
+    look = new THREE.Vector3(bx, 1.2, THREE.MathUtils.clamp(ball.pos.z * 0.25, -12, 12));
+    const kb = 1 - Math.pow(0.01, dt);
+    camPos.lerp(target, kb); camLook.lerp(look, kb);
+    camera.position.copy(camPos);
+    camera.lookAt(camLook);
+    sun.position.set(camPos.x + 40, 70, 40);
+    sunTarget.position.set(ball.pos.x, 0, ball.pos.z);
+    return;
+  }
+
+  if (camMode === 'wide') {
+    // high wide shot from inside the ground, whole pitch in frame
+    target = new THREE.Vector3(0, portrait ? 118 : 68, portrait ? 30 : 26);
+    look = new THREE.Vector3(0, 0, 0);
+  } else {
+    // follow the player under control: high, close behind him, the way a phone
+    // football game frames the man on the ball
+    const p = controlled;
+    const dir = side(p.team);
+    const ax = p.pos.x * 0.82 + ball.pos.x * 0.18;
+    const az = p.pos.z * 0.86 + ball.pos.z * 0.14;
+    const desk = !touchOn();
+    const back = portrait ? 20 : (desk ? 15.5 : 16.5);
+    const high = portrait ? 24 : (desk ? 16.5 : 17.5);
+    const camX = THREE.MathUtils.clamp(ax - dir * back + p.vel.x * 0.10, -HL - 6, HL + 6);
+    target = new THREE.Vector3(camX, high, az * 0.72 + 3.5);
+    look = new THREE.Vector3(
+      THREE.MathUtils.clamp(ax + dir * 10 + p.vel.x * 0.18, -HL + 1, HL - 1),
+      0.7,
+      az * 0.82
+    );
+  }
+  const k = 1 - Math.pow(0.0009, dt);
+  camPos.lerp(target, k);
+  camLook.lerp(look, k);
+  camera.position.copy(camPos);
+  camera.lookAt(camLook);
+  sun.position.set(camPos.x + 40, 70, 40);
+  sunTarget.position.set(ball.pos.x, 0, ball.pos.z);
+}
+
+/* ---------------------------------------------------------
+   HUD frame
+   --------------------------------------------------------- */
+let miniTimer = 0, fpsAcc = 0, fpsFrames = 0, crowdTimer = 0;
+function updateHud(dt) {
+  elClock.textContent = clockText();
+  ringMesh.position.set(controlled.pos.x, 0.045, controlled.pos.z);
+  ringMesh.material.opacity = 0.55 + 0.35 * Math.abs(Math.sin(performance.now() * 0.004));
+  elStam.style.width = Math.round(controlled.stamina * 100) + '%';
+  elStam.style.background = controlled.stamina < 0.28
+    ? 'linear-gradient(90deg,#ff6a5e,#ffb347)'
+    : 'linear-gradient(90deg,#28d17c,#a6f04f)';
+  if (hintTimer > 0) { hintTimer -= dt; if (hintTimer <= 0) elHint.classList.remove('show'); }
+  if (bannerTimer > 0) { bannerTimer -= dt; if (bannerTimer <= 0) elBanner.classList.remove('show'); }
+  if (match.goalFlash > 0) {
+    match.goalFlash = Math.max(0, match.goalFlash - dt);
+    const push = Math.sin((1 - match.goalFlash / 0.9) * Math.PI) * 0.42;
+    for (const n of goalNets) n.net.position.x = push;
+  }
+  ledTex.offset.x = (ledTex.offset.x - dt * 0.045) % 1;
+  crowdTimer += dt;
+  if (crowdTimer > (SETTINGS.quality === 'low' ? 1.1 : 0.34)) {
+    crowdTimer = 0;
+    drawCrowd(performance.now() * 0.001);
+    if (bowlCrowdMat) {
+      const surge = match.crowdSurge > 0 ? match.crowdSurge : 0;
+      bowlCrowdMat.emissiveIntensity = 0.5 + surge * 0.85;
+    }
+  }
+  if (match.crowdSurge > 0) match.crowdSurge = Math.max(0, match.crowdSurge - dt * 0.45);
+  miniTimer += dt;
+  if (miniTimer > 0.1) { miniTimer = 0; drawMini(); }
+  if (SETTINGS.fps) {
+    fpsAcc += dt; fpsFrames++;
+    if (fpsAcc > 0.5) { elFps.textContent = Math.round(fpsFrames / fpsAcc) + ' fps'; fpsAcc = 0; fpsFrames = 0; }
+  }
+}
+
+/* ---------------------------------------------------------
+   overlays / settings wiring
+   --------------------------------------------------------- */
+const ovPause = document.getElementById('ovPause');
+const ovSet = document.getElementById('ovSet');
+
+function togglePause() {
+  if (match.phase === 'fulltime' || app.screen !== 'match') return;
+  match.paused = !match.paused;
+  ovPause.classList.toggle('show', match.paused);
+  document.getElementById('pauseSub').textContent =
+    match.phase === 'kickoff' ? 'Kick off' : (match.half === 1 ? 'First half' : 'Second half');
+  if (match.paused) {
+    document.getElementById('pauseScore').textContent = match.scoreHome + ' - ' + match.scoreAway;
+    document.getElementById('pauseTime').textContent = clockText() + ' · ' + (match.half === 1 ? 'FIRST HALF' : 'SECOND HALF');
+  }
+}
+document.getElementById('btnPause').onclick = togglePause;
+document.getElementById('btnResume').onclick = () => { match.paused = false; ovPause.classList.remove('show'); };
+document.getElementById('btnRestart1').onclick = () => restartMatch();
+document.getElementById('btnRestart2').onclick = () => restartMatch();
+document.getElementById('btnSecond').onclick = () => {
+  document.getElementById('ovHalf').classList.remove('show');
+  startSecondHalf();
+};
+document.getElementById('btnCam').onclick = () => cycleCamera();
+document.getElementById('btnSet').onclick = () => { ovSet.classList.add('show'); match.paused = true; };
+document.getElementById('btnCloseSet').onclick = () => { ovSet.classList.remove('show'); match.paused = false; };
+
+function cycleCamera() {
+  camMode = camMode === 'follow' ? 'wide' : camMode === 'wide' ? 'broadcast' : 'follow';
+  SETTINGS.camera = camMode;
+  document.querySelectorAll('#segCam button').forEach(b => b.classList.toggle('sel', b.dataset.cam === camMode));
+  showHint('Camera: ' + camMode, 900);
+}
+
+function applyQuality() {
+  const low = SETTINGS.quality === 'low';
+  const scale = SETTINGS.scale || 1;
+  renderer.shadowMap.enabled = !low;
+  sun.castShadow = !low;
+  const dpr = low ? Math.min(1, window.devicePixelRatio || 1) : Math.min(window.devicePixelRatio || 1, 2);
+  renderer.setPixelRatio(dpr * scale);
+  scene.fog = low ? null : new THREE.Fog(0x0a1730, 240, 620);
+}
+
+function touchOn() {
+  if (SETTINGS.touch === 'on') return true;
+  if (SETTINGS.touch === 'off') return false;
+  return window.matchMedia('(pointer: coarse)').matches || window.innerWidth < 900;
+}
+function applyTouch() {
+  const on = touchOn();
+  document.getElementById('stickzone').style.display = on ? 'block' : 'none';
+  document.getElementById('buttons').style.display = on ? 'block' : 'none';
+  document.getElementById('stickhint').style.display = on ? 'block' : 'none';
+  if (typeof drawCtlStrip === 'function') drawCtlStrip();
+}
+
+document.querySelectorAll('#segQ button').forEach(b => b.onclick = () => {
+  SETTINGS.quality = b.dataset.q;
+  document.querySelectorAll('#segQ button').forEach(x => x.classList.toggle('sel', x === b));
+  applyQuality();
+});
+document.querySelectorAll('#segCam button').forEach(b => b.onclick = () => {
+  camMode = b.dataset.cam; SETTINGS.camera = camMode;
+  document.querySelectorAll('#segCam button').forEach(x => x.classList.toggle('sel', x === b));
+});
+document.querySelectorAll('#segS button').forEach(b => b.onclick = () => {
+  SETTINGS.sound = b.dataset.s === 'on';
+  document.querySelectorAll('#segS button').forEach(x => x.classList.toggle('sel', x === b));
+  sfx.setVol(); if (SETTINGS.sound) sfx.resume();
+});
+document.getElementById('vol').oninput = (e) => { SETTINGS.volume = e.target.value / 100; sfx.setVol(); };
+document.querySelectorAll('#segT button').forEach(b => b.onclick = () => {
+  SETTINGS.touch = b.dataset.t;
+  document.querySelectorAll('#segT button').forEach(x => x.classList.toggle('sel', x === b));
+  applyTouch();
+});
+document.querySelectorAll('#segF button').forEach(b => b.onclick = () => {
+  SETTINGS.fps = b.dataset.f === 'on';
+  elFps.style.display = SETTINGS.fps ? 'block' : 'none';
+  document.querySelectorAll('#segF button').forEach(x => x.classList.toggle('sel', x === b));
+});
+
+/* ---------------------------------------------------------
+   match flow
+   --------------------------------------------------------- */
+function restartMatch() {
+  match.stats = { shotsH: 0, shotsA: 0, foulsH: 0, foulsA: 0, cardsH: 0, cardsA: 0, possH: 0, possA: 0 };
+  for (const p of players) { p.off = false; p.yellows = 0; if (p.mesh) p.mesh.visible = true; }
+  restart = null;
+  match.scoreHome = 0; match.scoreAway = 0;
+  match.clock = 0; match.half = 1; match.paused = false;
+  match.phase = 'kickoff'; match.restartTimer = 1.8;
+  sideSwap = 1;                  // first half: back to the original ends
+  updateScore();
+  resetPositions(1);
+  setControlled(homeTeam[9]);
+  document.getElementById('ovFull').classList.remove('show');
+  document.getElementById('ovHalf').classList.remove('show');
+  document.getElementById('ovPause').classList.remove('show');
+  showBanner('KICK OFF');
+  sfx.whistle();
+}
+
+function startSecondHalf() {
+  match.half = 2;
+  match.clock = HALF_SECONDS;
+  match.phase = 'kickoff';
+  match.restartTimer = 1.8;
+  sideSwap = -1;                 // the teams change ends at half time
+  resetPositions(-1);
+  setControlled(homeTeam[9]);
+  showBanner('SECOND HALF');
+  sfx.whistle();
+}
+
+/* ---------------------------------------------------------
+   resize / loop
+   --------------------------------------------------------- */
+function onResize() {
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(window.innerWidth, window.innerHeight);
+  applyTouch();
+  if (!stickActive) restStick();
+}
+window.addEventListener('resize', onResize);
+window.addEventListener('orientationchange', () => setTimeout(onResize, 250));
+window.addEventListener('pointerdown', () => sfx.resume(), { once: true });
+
+let last = performance.now();
+let started = false;
+
+function animate(now) {
+  requestAnimationFrame(animate);
+  const dt = Math.min(0.05, (now - last) / 1000);
+  last = now;
+  if (app.screen === 'menu') menuT += dt;
+  if (app.screen === 'intro') { app.introT += dt; if (app.introT >= INTRO_TOTAL) startMatch(); }
+  if (!match.paused) updateMatch(dt);
+  updateCamera(dt);
+  updateHud(dt);
+  renderer.render(scene, camera);
+}
+
+/* boot */
+function boot() {
+  applyQuality();
+  applyTouch();
+  updateScore();
+  resetPositions(1);
+  setControlled(homeTeam[9]);
+  match.phase = 'kickoff';
+  match.restartTimer = 2.2;
+  updateCamera(1);
+  restStick();
+  drawMini();
+  document.getElementById('loading').style.display = 'none';
+  applyMode();
+  match.paused = true;   // the menu is a real screen: nothing runs until PLAY
+  app.screen = 'menu';
+  menuT = 0;
+  setHud(false);
+  syncSettingsUI();
+  showBanner('FOOTBALL 2027');
+  requestAnimationFrame(animate);
+}
+boot();
+
+/* =========================================================
+   screens: menu, modes, how to play, credits, intro
+   ========================================================= */
+const ovMenu = document.getElementById('ovMenu');
+const ovIntro = document.getElementById('ovIntro');
+const ovModes = document.getElementById('ovModes');
+const ovHow = document.getElementById('ovHow');
+const ovCredits = document.getElementById('ovCredits');
+const ovSetEl = document.getElementById('ovSet');
+const ovPauseEl = document.getElementById('ovPause');
+
+function uiClick() { sfx.resume(); sfx.ui(); }
+function setHud(on) { const h = document.getElementById('hud'); if (h) h.style.display = on ? 'block' : 'none'; }
+function open(el) { if (el) el.classList.add('show'); }
+function close(el) { if (el) el.classList.remove('show'); }
+function only(el) {
+  [ovMenu, ovIntro, ovModes, ovHow, ovCredits, ovSetEl, ovPauseEl].forEach(x => { if (x && x !== el) x.classList.remove('show'); });
+  open(el);
+}
+
+function startIntro() {
+  uiClick();
+  setHud(false);
+  only(ovIntro);
+  match.paused = true;
+  app.screen = 'intro';
+  app.introT = 0;
+  document.getElementById('introInfo').textContent =
+    'NIGHT CUP · ' + Math.round(HALF_SECONDS / 60) + ' MINUTE HALVES · ' + DIFF.name.toUpperCase();
+}
+
+function startMatch() {
+  close(ovIntro);
+  setHud(true);
+  app.screen = 'match';
+  match.paused = false;
+  match.phase = 'kickoff';
+  match.restartTimer = 1.8;
+  match.half = 1;
+  sideSwap = 1;
+  match.clock = 0;
+  resetPositions(1);
+  setControlled(homeTeam[9]);
+  showBanner('KICK OFF');
+  sfx.whistle();
+  showHint(touchOn() ? 'Joystick to move — buttons change with the ball' : 'WASD to move — K shoot, J pass', 3600);
+}
+
+function goMenu() {
+  uiClick();
+  setHud(false);
+  app.screen = 'menu';
+  app.returnTo = null;
+  match.paused = true;
+  menuT = 0;
+  only(ovMenu);
+}
+
+document.getElementById('btnPlay').onclick = startIntro;
+document.getElementById('btnSkip').onclick = () => { if (app.screen === 'intro') { uiClick(); startMatch(); } };
+ovIntro.addEventListener('pointerdown', () => { if (app.screen === 'intro') startMatch(); });
+document.getElementById('btnModes').onclick = () => { uiClick(); only(ovModes); };
+document.getElementById('btnHow').onclick = () => { uiClick(); only(ovHow); };
+document.getElementById('btnCredits').onclick = () => { uiClick(); only(ovCredits); };
+document.getElementById('btnSettings2').onclick = () => { uiClick(); app.returnTo = 'menu'; only(ovSetEl); };
+document.getElementById('btnHowBack').onclick = () => { uiClick(); only(ovMenu); };
+document.getElementById('btnCreditsBack').onclick = () => { uiClick(); only(ovMenu); };
+document.getElementById('btnModesBack').onclick = () => { uiClick(); only(ovMenu); };
+document.getElementById('btnStartMode').onclick = () => { startIntro(); };
+document.getElementById('btnPauseMenu').onclick = goMenu;
+document.getElementById('btnFullMenu').onclick = goMenu;
+document.getElementById('btnPauseSet').onclick = () => { uiClick(); app.returnTo = 'pause'; only(ovSetEl); };
+
+/* settings from the pause card return to the pause card, from the menu to the menu */
+function closeSettings() {
+  uiClick();
+  if (app.returnTo === 'menu') { app.returnTo = null; only(ovMenu); match.paused = true; }
+  else if (app.returnTo === 'pause') { app.returnTo = null; only(ovPauseEl); match.paused = true; }
+  else { close(ovSetEl); match.paused = false; }
+}
+document.getElementById('btnCloseSet').onclick = closeSettings;
+const btnSetX = document.getElementById('btnSetX');
+if (btnSetX) btnSetX.onclick = closeSettings;
+window.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && ovSetEl.classList.contains('show')) { e.preventDefault(); closeSettings(); }
+});
+
+/* game modes */
+document.querySelectorAll('#segMode button').forEach(b => b.onclick = () => {
+  uiClick();
+  document.querySelectorAll('#segMode button').forEach(x => x.classList.toggle('sel', x === b));
+});
+document.querySelectorAll('#segDiff button').forEach(b => b.onclick = () => {
+  uiClick();
+  SETTINGS.difficulty = b.dataset.d;
+  document.querySelectorAll('#segDiff button').forEach(x => x.classList.toggle('sel', x === b));
+  saveSettings(); applyDifficulty();
+});
+document.querySelectorAll('#segHalf button').forEach(b => b.onclick = () => {
+  uiClick();
+  SETTINGS.half = +b.dataset.h;
+  document.querySelectorAll('#segHalf button').forEach(x => x.classList.toggle('sel', x === b));
+  saveSettings(); applyDifficulty();
+});
+document.querySelectorAll('#segR button').forEach(b => b.onclick = () => {
+  uiClick();
+  SETTINGS.scale = +b.dataset.r;
+  document.querySelectorAll('#segR button').forEach(x => x.classList.toggle('sel', x === b));
+  saveSettings(); applyQuality();
+});
+
+/* keep every settings control showing what is actually stored */
+function syncSettingsUI() {
+  const pick = (sel, attr, val) => document.querySelectorAll(sel + ' button').forEach(b => b.classList.toggle('sel', b.dataset[attr] === String(val)));
+  pick('#segQ', 'q', SETTINGS.quality);
+  pick('#segCam', 'cam', camMode);
+  pick('#segS', 's', SETTINGS.sound ? 'on' : 'off');
+  pick('#segT', 't', SETTINGS.touch);
+  pick('#segF', 'f', SETTINGS.fps ? 'on' : 'off');
+  pick('#segR', 'r', SETTINGS.scale);
+  pick('#segDiff', 'd', SETTINGS.difficulty);
+  pick('#segHalf', 'h', SETTINGS.half);
+  const v = document.getElementById('vol');
+  if (v) v.value = Math.round(SETTINGS.volume * 100);
+}
+
+/* every settings change is remembered */
+[['#segQ', 'quality'], ['#segCam', 'camera'], ['#segT', 'touch']].forEach(() => {});
+document.querySelectorAll('#segQ button, #segCam button, #segS button, #segT button, #segF button').forEach(b => {
+  const prev = b.onclick;
+  b.onclick = (e) => { if (prev) prev.call(b, e); saveSettings(); };
+});
+document.getElementById('vol').addEventListener('input', () => saveSettings());
+document.getElementById('vol').addEventListener('change', () => saveSettings());
+
+/* PC: hide the touch pad once keyboard input is in use, bring it back on touch */
+window.addEventListener('keydown', () => document.body.classList.add('kb'), { once: true });
+window.addEventListener('touchstart', () => document.body.classList.remove('kb'), { passive: true });
+
+/* expose a tiny debug handle for automated checks */
+window.__fb = {
+  match, ball, players, SETTINGS, camera, scene, goalNets, ROLL_DECEL, app, DIFFICULTY,
+  get diff() { return DIFF; },
+  startMatch, startIntro, goMenu,
+  pass, shoot, clearBall, giveBall, doTackle, hardTackle, switchPlayer, updateMode,
+  bookPlayer, sendOff, beginRestart, isOffside, placeWall, statsHtml,
+  get pendingOffside() { return pendingOffside; }, rainbowFlick,
+  get restart() { return restart; },
+  get uiMode() { return uiMode; },
+  get controlled() { return controlled; }
+};

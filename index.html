@@ -1,0 +1,535 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>FOOTBALL 2027</title>
+<style>
+  :root{
+    --navy: rgba(8,16,34,.82);
+    --navy2: rgba(10,22,46,.9);
+    --line: rgba(90,160,255,.35);
+    --blue: #2f7dff;
+    --blue2: #6fb2ff;
+    --white: #f2f7ff;
+  }
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  html,body{margin:0;height:100%;overflow:hidden;background:#050a16;color:var(--white);
+    font-family:"Segoe UI",Roboto,system-ui,-apple-system,Arial,sans-serif;
+    -webkit-user-select:none;user-select:none;touch-action:none}
+  #game{position:fixed;inset:0}
+  canvas{display:block;width:100%;height:100%}
+
+  /* ---------- HUD ---------- */
+  #hud{position:fixed;inset:0;pointer-events:none;z-index:5}
+  .panel{background:var(--navy);border:1px solid var(--line);border-radius:14px;
+    backdrop-filter:blur(9px);-webkit-backdrop-filter:blur(9px);
+    box-shadow:0 8px 26px rgba(0,0,0,.42)}
+
+  /* scoreboard */
+  #sb{position:absolute;top:calc(8px + env(safe-area-inset-top));left:50%;transform:translateX(-50%);
+    display:flex;align-items:center;gap:10px;padding:7px 14px;border-radius:14px;min-width:270px;justify-content:center;
+    background:linear-gradient(180deg,rgba(13,28,56,.94),rgba(6,14,30,.94));
+    border:1px solid rgba(90,160,255,.45);
+    box-shadow:0 10px 30px rgba(0,0,0,.5),inset 0 1px 0 rgba(160,200,255,.18)}
+  #sb .team{position:relative}
+  #sb .team .tname{color:#dbe9ff}
+  .team{display:flex;align-items:center;gap:7px}
+  .crest{width:22px;height:24px;border-radius:5px;display:grid;place-items:center;font-size:9px;font-weight:800;letter-spacing:.5px}
+  .crest.home{background:linear-gradient(160deg,#2f7dff,#0b3fa8);color:#fff}
+  .crest.away{background:linear-gradient(160deg,#f4f8ff,#c3cfe2);color:#0b1b34}
+  .tname{font-weight:800;font-size:14px;letter-spacing:.6px}
+  #score{font-weight:900;font-size:22px;letter-spacing:3px;min-width:70px;text-align:center;
+    text-shadow:0 0 16px rgba(80,150,255,.7)}
+  #clock{font-variant-numeric:tabular-nums;font-weight:800;font-size:14px;color:var(--blue2);
+    background:rgba(20,44,88,.7);border:1px solid var(--line);padding:2px 8px;border-radius:8px}
+
+  /* top-right controls */
+  #topright{position:absolute;top:calc(8px + env(safe-area-inset-top));right:calc(8px + env(safe-area-inset-right));
+    display:flex;gap:7px;pointer-events:auto}
+  .iconbtn{width:40px;height:40px;border-radius:12px;display:grid;place-items:center;font-size:15px;
+    background:var(--navy2);border:1px solid var(--line);color:var(--white);cursor:pointer}
+  .iconbtn:active{background:#1d3f7a}
+
+  /* player card bottom-left */
+  #pcard{position:absolute;left:calc(8px + env(safe-area-inset-left));bottom:calc(8px + env(safe-area-inset-bottom));
+    padding:7px 11px;border-radius:12px;display:flex;align-items:center;gap:9px;min-width:168px;
+    border-left:3px solid #2f7dff}
+  #pnum{width:30px;height:30px;border-radius:50%;background:linear-gradient(160deg,#2f7dff,#0b3fa8);
+    display:grid;place-items:center;font-weight:900;font-size:13px;box-shadow:0 0 14px rgba(47,125,255,.5)}
+  #pname{font-weight:800;font-size:13px;line-height:1.15}
+  #stam{height:5px;border-radius:3px;background:rgba(255,255,255,.16);margin-top:5px;overflow:hidden;width:104px}
+  #stamfill{height:100%;width:100%;background:linear-gradient(90deg,#28d17c,#a6f04f);transition:width .2s}
+
+  /* minimap bottom-centre */
+  #mini{position:absolute;bottom:calc(78px + env(safe-area-inset-bottom));left:calc(8px + env(safe-area-inset-left));
+    padding:5px;border-radius:12px;border:1px solid rgba(90,160,255,.4);box-shadow:0 8px 24px rgba(0,0,0,.45)}
+  #minicv{display:block;border-radius:8px;width:120px;height:74px}
+
+  /* opponent card bottom-right */
+  #ocard{position:absolute;right:calc(8px + env(safe-area-inset-right));bottom:calc(8px + env(safe-area-inset-bottom));
+    padding:6px 9px;border-radius:12px;display:flex;align-items:center;gap:7px;font-size:12px;font-weight:700}
+  #omark{width:20px;height:20px;border-radius:5px;background:linear-gradient(160deg,#f4f8ff,#c3cfe2);color:#0b1b34;
+    display:grid;place-items:center;font-size:9px;font-weight:900}
+
+  /* ---------- touch controls ---------- */
+  #touch{position:absolute;inset:0;pointer-events:none}
+  #stickzone{position:absolute;left:0;bottom:0;width:44%;height:56%;pointer-events:auto}
+  #stick{position:absolute;width:122px;height:122px;border-radius:50%;
+    background:radial-gradient(circle at 50% 50%, rgba(16,36,72,.22), rgba(8,18,38,.42));
+    border:2px solid rgba(120,180,255,.34);box-shadow:inset 0 0 28px rgba(50,120,255,.16);
+    display:none;transform:translate(-50%,-50%)}
+  #knob{position:absolute;left:50%;top:50%;width:52px;height:52px;border-radius:50%;
+    background:radial-gradient(circle at 42% 34%, rgba(176,208,255,.92), rgba(52,102,186,.94) 62%, rgba(18,44,100,.96));
+    border:1px solid rgba(200,226,255,.55);
+    transform:translate(-50%,-50%);box-shadow:0 3px 12px rgba(0,0,0,.45), inset 0 0 10px rgba(150,200,255,.3)}
+  #knob::after{content:"";position:absolute;left:50%;top:50%;width:14px;height:14px;border-radius:50%;
+    transform:translate(-50%,-50%);border:2px solid rgba(226,240,255,.65)}
+  #stickhint{position:absolute;left:16px;bottom:calc(16px + env(safe-area-inset-bottom));
+    font-size:11px;letter-spacing:1.6px;color:rgba(190,215,255,.75);font-weight:700;pointer-events:none}
+
+  #power{position:absolute;left:50%;transform:translateX(-50%);bottom:calc(132px + env(safe-area-inset-bottom));
+    width:150px;height:11px;border-radius:6px;background:rgba(6,18,34,.62);border:1px solid rgba(160,200,255,.35);
+    overflow:hidden;opacity:0;transition:opacity .12s ease;pointer-events:none;z-index:6}
+  #power.show{opacity:1}
+  #power>i{display:block;height:100%;width:0%;border-radius:5px;
+    background:linear-gradient(90deg,#63e6a1,#ffd45e 55%,#ff6a5e);transition:width .05s linear}
+
+  #buttons{position:absolute;right:calc(4px + env(safe-area-inset-right));bottom:calc(8px + env(safe-area-inset-bottom));
+    width:250px;height:238px;pointer-events:none}
+  .abtn{position:absolute;border-radius:50%;display:grid;place-items:center;pointer-events:auto;
+    font-weight:900;font-size:11px;letter-spacing:.7px;color:#fff;text-shadow:0 1px 3px rgba(0,0,0,.6);
+    border:3px solid rgba(255,255,255,.42);backdrop-filter:blur(3px);
+    transition:transform .09s ease, filter .09s ease;text-align:center;line-height:1.05}
+  .abtn:active,.abtn.on{transform:scale(.92);filter:brightness(1.3)}
+  /* FC Mobile cluster: two columns, the two big actions stacked on the right edge,
+     SHOOT top right, SPRINT & SKILL bottom right, THROUGH top left, PASS bottom left */
+  #bShoot{width:92px;height:92px;right:0;bottom:122px;font-size:13px;
+    background:radial-gradient(circle at 38% 32%, #ff6a5e, #c31d12 72%);box-shadow:0 0 22px rgba(230,50,40,.5)}
+  #bSprint{width:100px;height:100px;right:0;bottom:6px;font-size:13px;
+    background:radial-gradient(circle at 38% 32%, #63e6a1, #0f7a45 72%);box-shadow:0 0 20px rgba(40,200,120,.45)}
+  #bThrough{width:70px;height:70px;right:104px;bottom:130px;font-size:11px;
+    background:radial-gradient(circle at 38% 32%, #ffd45e, #b8860b 72%);color:#231a00;text-shadow:none;
+    box-shadow:0 0 16px rgba(240,190,50,.45)}
+  #bPass{width:78px;height:78px;right:108px;bottom:28px;font-size:12px;
+    background:radial-gradient(circle at 38% 32%, #5fa8ff, #1545a8 72%);box-shadow:0 0 18px rgba(50,120,255,.45)}
+  #bSwitch{width:58px;height:58px;right:186px;bottom:132px;font-size:10px;
+    background:radial-gradient(circle at 38% 32%, rgba(240,248,255,.95), rgba(150,175,210,.9) 72%);color:#0a1830;text-shadow:none}
+  #bTackle{width:68px;height:68px;right:0;bottom:6px;font-size:12px;display:none;
+    background:radial-gradient(circle at 38% 32%, #ff9d5c, #b3450a 72%);box-shadow:0 0 16px rgba(240,120,40,.45)}
+
+  /* contextual control sets: attacking and defending are never on screen together */
+  #buttons.attack #bTackle{display:none}
+  #buttons.defend #bShoot,#buttons.defend #bPass,#buttons.defend #bThrough{display:none}
+  /* defending keeps the same shape: TACKLE takes the big bottom-right slot, SPRINT moves up */
+  #buttons.defend #bTackle{display:grid;width:100px;height:100px;right:0;bottom:6px;font-size:13px}
+  #buttons.defend #bSprint{width:92px;height:92px;right:0;bottom:122px;font-size:12px}
+  #modechip{position:absolute;right:16px;bottom:222px;font-size:10px;font-weight:900;letter-spacing:1.4px;
+    color:#a8c8f2;opacity:.9;text-shadow:0 1px 3px rgba(0,0,0,.7);pointer-events:none}
+  body.kb #touch{display:none}
+  #ctlstrip{position:absolute;left:50%;bottom:calc(6px + env(safe-area-inset-bottom));transform:translateX(-50%);
+    display:flex;gap:5px;align-items:center;pointer-events:none;z-index:6;max-width:96vw}
+  #ctlstrip .chip{display:flex;align-items:center;gap:4px;background:rgba(7,16,32,.72);
+    border:1px solid rgba(120,180,255,.26);border-radius:8px;padding:3px 7px;
+    font-size:9.5px;font-weight:800;letter-spacing:.5px;color:#c9dcf6;white-space:nowrap;
+    box-shadow:0 3px 10px rgba(0,0,0,.35)}
+  #ctlstrip .chip b{background:rgba(90,150,255,.34);border-radius:4px;padding:1px 4px;font-size:9px;color:#fff}
+  #ctlstrip .chip.mode{background:linear-gradient(160deg,rgba(47,125,255,.85),rgba(11,63,168,.85));
+    border-color:rgba(150,200,255,.5);color:#fff}
+  @media (max-width:470px){ #ctlstrip .chip{font-size:8.5px;padding:2px 5px} #ctlstrip .chip b{font-size:8px} }
+  @media (max-height:430px) and (orientation:landscape){ #ctlstrip{bottom:calc(2px + env(safe-area-inset-bottom))}
+    #ctlstrip .chip{font-size:8.5px;padding:2px 6px} }
+
+  /* landscape only: portrait gets a rotate screen instead of a squeezed pitch */
+  #rotate{position:fixed;inset:0;display:none;place-items:center;z-index:60;background:#050a16;
+    color:#dce9ff;text-align:center;font-weight:900;letter-spacing:2px;font-size:17px;line-height:1.7}
+  #rotate span{display:block;font-size:11.5px;letter-spacing:1px;color:#8fb6e8;font-weight:700;margin-top:8px}
+  @media (orientation:portrait) and (max-width:900px){ #rotate{display:grid} }
+
+  /* ---------- overlays ---------- */
+  .overlay{position:absolute;inset:0;display:none;place-items:center;background:rgba(3,8,18,.72);
+    backdrop-filter:blur(6px);pointer-events:auto;z-index:20}
+  .overlay.show{display:grid;animation:fadeIn .22s ease}
+  @keyframes fadeIn{from{opacity:0}to{opacity:1}}
+  .card{width:min(420px,88vw);background:linear-gradient(170deg,rgba(14,28,56,.97),rgba(6,14,30,.98));
+    border:1px solid var(--line);border-radius:20px;padding:20px 18px;text-align:center;
+    box-shadow:0 24px 70px rgba(0,0,0,.6)}
+  .card.scroll{max-height:88vh;overflow:auto}
+  #ovSet .card{position:relative}
+  .xbtn{position:absolute;top:8px;right:8px;width:40px;height:40px;border-radius:50%;
+    background:rgba(255,255,255,.07);border:1px solid rgba(140,190,255,.35);color:#cfe3ff;
+    font-size:18px;font-weight:900;line-height:1;cursor:pointer;display:grid;place-items:center;
+    z-index:4;padding:0;font-family:inherit}
+  .xbtn:hover,.xbtn:active{background:rgba(255,86,86,.25);border-color:rgba(255,120,120,.65);color:#fff}
+  .card h1{margin:0 0 4px;font-size:26px;letter-spacing:2px;font-weight:900}
+  .card h1 span{color:var(--blue2)}
+  .card p{margin:6px 0 14px;font-size:13px;color:#b9cdea;line-height:1.5}
+  .big{font-size:34px;font-weight:900;letter-spacing:4px;margin:6px 0 12px}
+  .btn{display:inline-block;padding:11px 22px;border-radius:12px;font-weight:800;font-size:14px;letter-spacing:.6px;
+    background:linear-gradient(160deg,#2f7dff,#0b3fa8);color:#fff;border:1px solid rgba(140,190,255,.45);cursor:pointer;margin:5px}
+  .btn.ghost{background:rgba(255,255,255,.07);border-color:var(--line)}
+  .btn:active{transform:scale(.97)}
+  .row{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:9px 0;font-size:13px;flex-wrap:wrap}
+  .row label{color:#c6d8f4;font-weight:700}
+  .seg{display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end}
+  .seg button{padding:6px 11px;border-radius:9px;font-size:12px;font-weight:800;cursor:pointer;
+    background:rgba(255,255,255,.07);color:#cfe0fa;border:1px solid var(--line)}
+  .seg button.sel{background:linear-gradient(160deg,#2f7dff,#0b3fa8);color:#fff}
+  input[type=range]{width:120px;accent-color:#2f7dff}
+  .pscore{display:flex;align-items:center;justify-content:center;gap:12px;margin:4px 0 2px;
+    font-weight:900;letter-spacing:1.4px;font-size:15px}
+  .pscore b{font-size:26px;letter-spacing:3px}
+  #pauseTime{margin:0 0 10px;font-size:12px;color:#8fb6e8;font-weight:800;letter-spacing:2px}
+  .stats{margin:2px 0 10px}
+  .srow{display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:12px;
+    font-weight:800;letter-spacing:1.2px;color:#b9cdea;margin:5px 0}
+  .srow b{color:#fff;font-size:13px;min-width:34px;text-align:center}
+  .srow span{flex:1;text-align:center;font-size:10.5px;color:#8fb6e8}
+  .sbar{height:6px;border-radius:4px;background:rgba(210,225,250,.85);overflow:hidden;margin:2px 0 8px}
+  .sbar i{display:block;height:100%;background:linear-gradient(90deg,#2f7dff,#6fb2ff)}
+  .klist{text-align:left;font-size:12.5px;line-height:1.85;color:#c6d8f4;margin:8px 0 4px}
+  .klist b{color:#fff;display:inline-block;min-width:96px}
+
+  #banner{position:absolute;top:42%;left:50%;transform:translate(-50%,-50%) scale(.9);opacity:0;
+    font-size:min(11vw,54px);font-weight:900;letter-spacing:6px;color:#fff;text-align:center;
+    text-shadow:0 0 34px rgba(60,140,255,.9),0 4px 18px rgba(0,0,0,.7);transition:opacity .25s,transform .25s;pointer-events:none}
+  #card{position:absolute;top:31%;left:50%;transform:translate(-50%,-50%) scale(.85);opacity:0;
+    display:flex;align-items:center;gap:12px;padding:10px 16px;border-radius:14px;pointer-events:none;
+    background:rgba(6,14,30,.9);border:1px solid rgba(120,180,255,.4);z-index:12;
+    box-shadow:0 12px 34px rgba(0,0,0,.5);transition:opacity .25s,transform .25s}
+  #card.show{opacity:1;transform:translate(-50%,-50%) scale(1)}
+  #card i{width:24px;height:34px;border-radius:4px;display:block;background:#ffd45e;box-shadow:0 0 18px rgba(255,212,94,.6)}
+  #card.red i{background:#ff4a3d;box-shadow:0 0 18px rgba(255,74,61,.75)}
+  #cardtext{font-weight:900;letter-spacing:1.6px;font-size:12.5px;color:#fff;white-space:nowrap}
+  #bannersub{display:block;font-style:normal;font-size:min(4.6vw,20px);letter-spacing:5px;margin-top:8px;color:#bfd8ff;
+    text-shadow:0 0 20px rgba(60,140,255,.8),0 3px 12px rgba(0,0,0,.7)}
+  #banner.show{opacity:1;transform:translate(-50%,-50%) scale(1)}
+  #hint{position:absolute;top:calc(66px + env(safe-area-inset-top));left:50%;transform:translate(-50%,-6px);
+    font-size:11.5px;letter-spacing:.4px;color:#dcebff;background:rgba(9,22,44,.86);border:1px solid rgba(90,160,255,.45);
+    padding:6px 13px;border-radius:9px;opacity:0;transition:opacity .28s,transform .28s;white-space:nowrap;
+    box-shadow:0 8px 22px rgba(0,0,0,.4)}
+  #hint.show{opacity:1;transform:translate(-50%,0)}
+  #fps{position:absolute;top:calc(8px + env(safe-area-inset-top));left:calc(10px + env(safe-area-inset-left));
+    font-size:10px;color:rgba(160,195,240,.65);font-variant-numeric:tabular-nums;display:none}
+  #loading{position:fixed;inset:0;display:grid;place-items:center;background:#050a16;z-index:40;color:#8fb6e8;
+    font-size:12px;letter-spacing:3px}
+
+  /* ---------- main menu ---------- */
+  #ovMenu{background:linear-gradient(100deg,rgba(4,9,20,.95) 0%,rgba(5,12,26,.62) 34%,rgba(6,14,30,.06) 72%,rgba(6,14,30,0) 100%);
+    backdrop-filter:none;place-items:stretch;z-index:50}
+  .menu-wrap{display:flex;align-items:center;justify-content:space-between;gap:4vw;padding:0 5vw;width:100%}
+  .brand{max-width:52vw}
+  .kick{font-size:11px;letter-spacing:4px;font-weight:800;color:#7fb4ff;margin-bottom:6px}
+  .title{margin:0;font-size:clamp(30px,7.2vh,64px);line-height:.98;letter-spacing:3px;font-weight:900;
+    text-shadow:0 0 40px rgba(47,125,255,.55),0 6px 24px rgba(0,0,0,.7)}
+  .title span{color:var(--blue2);text-shadow:0 0 44px rgba(90,170,255,.85)}
+  .tagline{margin-top:10px;font-size:11.5px;letter-spacing:2px;font-weight:800;color:#9dbde6}
+  .tagline i{font-style:normal;color:#5f8ec4}
+  .menu-list{display:flex;flex-direction:column;gap:8px;min-width:230px;max-width:34vw}
+  .mbtn{position:relative;text-align:left;padding:11px 18px;border-radius:13px;cursor:pointer;
+    font-weight:900;letter-spacing:1.5px;font-size:13px;color:#e8f1ff;
+    background:rgba(12,26,52,.74);border:1px solid rgba(90,160,255,.32);
+    transition:transform .16s ease,box-shadow .16s ease,background .16s ease;
+    backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px)}
+  .mbtn:hover{transform:translateY(-1px) scale(1.015);background:rgba(24,52,100,.86);
+    box-shadow:0 0 0 1px rgba(120,180,255,.5),0 12px 30px rgba(20,80,200,.35)}
+  .mbtn:active{transform:scale(.98);box-shadow:0 0 0 1px rgba(140,190,255,.7)}
+  .mbtn.play{padding:15px 20px;font-size:20px;letter-spacing:3px;
+    background:linear-gradient(160deg,#3a8bff,#0b3fa8);border-color:rgba(150,200,255,.55);
+    box-shadow:0 0 34px rgba(47,125,255,.5)}
+  .mbtn.play:hover{box-shadow:0 0 52px rgba(70,160,255,.8),0 12px 34px rgba(10,60,180,.5)}
+  .mbtn.play b{display:block}
+  .mbtn small{display:block;font-size:10px;letter-spacing:1.2px;color:#a9c6ee;font-weight:700;margin-top:2px}
+  .mbtn.play small{color:#d5e6ff}
+  .mfoot{position:absolute;left:5vw;bottom:calc(10px + env(safe-area-inset-bottom));
+    font-size:9.5px;letter-spacing:.4px;color:rgba(160,195,240,.55);line-height:1.5;max-width:60vw}
+
+  /* ---------- match intro ---------- */
+  #ovIntro{background:linear-gradient(180deg,rgba(3,8,18,.86),rgba(3,8,18,.55) 45%,rgba(3,8,18,.9));z-index:45}
+  .intro-wrap{display:flex;align-items:center;justify-content:center;gap:min(9vw,90px);width:100%}
+  .tside{text-align:center;animation:slideIn .5s ease both}
+  .tside.away{animation-delay:.12s}
+  @keyframes slideIn{from{opacity:0;transform:translateY(14px)}to{opacity:1;transform:none}}
+  .tcrest{width:74px;height:82px;border-radius:12px;margin:0 auto 10px;display:grid;place-items:center;
+    font-weight:900;font-size:22px;letter-spacing:1px}
+  .tcrest.home{background:linear-gradient(160deg,#2f7dff,#0b3fa8);box-shadow:0 0 34px rgba(47,125,255,.6)}
+  .tcrest.away{background:linear-gradient(160deg,#f4f8ff,#c3cfe2);color:#0b1b34;box-shadow:0 0 30px rgba(210,225,250,.45)}
+  .tname2{font-size:clamp(16px,3.4vh,26px);font-weight:900;letter-spacing:3px}
+  .tform{font-size:10px;letter-spacing:2px;color:#9dbde6;font-weight:800;margin-top:4px}
+  .vs{font-size:clamp(18px,3.6vh,30px);font-weight:900;letter-spacing:2px;color:#7fb4ff;
+    text-shadow:0 0 26px rgba(60,140,255,.8);animation:pulse 1.6s ease-in-out infinite}
+  @keyframes pulse{0%,100%{opacity:.75}50%{opacity:1}}
+  #introInfo{position:absolute;bottom:calc(14px + env(safe-area-inset-bottom));left:0;right:0;text-align:center;
+    font-size:10.5px;letter-spacing:3px;font-weight:800;color:#9dbde6}
+  #btnSkip{position:absolute;top:calc(10px + env(safe-area-inset-top));right:calc(10px + env(safe-area-inset-right));
+    padding:7px 14px;border-radius:10px;font-size:11px;font-weight:900;letter-spacing:1.4px;cursor:pointer;
+    background:rgba(10,22,46,.8);border:1px solid var(--line);color:#cfe0fa}
+
+  /* ---------- compact phones ---------- */
+  @media (max-width: 470px){
+    #sb{min-width:0;padding:4px 8px;gap:6px;border-radius:12px}
+    .tname{display:none}
+    .crest{width:18px;height:20px;font-size:8px}
+    #score{font-size:15px;min-width:44px;letter-spacing:1px}
+    #clock{font-size:11px;padding:1px 6px}
+    #topright{top:calc(46px + env(safe-area-inset-top));right:calc(6px + env(safe-area-inset-right));gap:5px}
+    .iconbtn{width:34px;height:34px;font-size:11px;border-radius:10px}
+    #hint{top:calc(96px + env(safe-area-inset-top));font-size:10px;padding:4px 8px;white-space:normal;max-width:78vw;text-align:center}
+    #pcard{min-width:104px;padding:5px 7px;gap:6px}
+    #pnum{width:22px;height:22px;font-size:11px}
+    #pname{font-size:11px}
+    #stam{width:62px;height:3px}
+    #ocard{font-size:10px;padding:4px 6px}
+    #omark{width:16px;height:16px;font-size:7px}
+    /* minimap moves to the top-left on a phone so it never sits under the controls */
+    #mini{top:calc(48px + env(safe-area-inset-top));left:calc(8px + env(safe-area-inset-left));bottom:auto;transform:none;padding:3px;border-radius:9px}
+    #minicv{width:96px;height:59px}
+    #stickhint{display:none}
+    #stick{width:126px;height:126px}
+    #knob{width:56px;height:56px}
+    #buttons{width:214px;height:212px}
+    #bShoot{width:80px;height:80px;right:0;bottom:106px;font-size:12px}
+    #bSprint{width:88px;height:88px;right:0;bottom:4px;font-size:12px}
+    #bThrough{width:62px;height:62px;right:90px;bottom:114px;font-size:10px}
+    #bPass{width:68px;height:68px;right:94px;bottom:24px;font-size:11px}
+    #bSwitch{width:50px;height:50px;right:158px;bottom:116px;font-size:9px}
+    #bTackle{width:62px;height:62px;right:0;bottom:4px;font-size:10px}
+    #buttons.defend #bTackle{width:88px;height:88px;right:0;bottom:4px}
+    #buttons.defend #bSprint{width:80px;height:80px;right:0;bottom:106px}
+    .abtn{font-size:9px}
+    .menu-list{min-width:0;max-width:44vw}
+    .brand{max-width:50vw}
+    .mbtn{padding:8px 12px;font-size:11px;letter-spacing:1px}
+    .mbtn.play{font-size:15px;padding:11px 13px;letter-spacing:2px}
+    .tcrest{width:54px;height:60px;font-size:16px;border-radius:9px}
+  }
+  @media (max-height: 430px) and (orientation: landscape){
+    #sb{padding:3px 8px}
+    #topright{top:calc(4px + env(safe-area-inset-top));right:calc(6px + env(safe-area-inset-right))}
+    .iconbtn{width:32px;height:32px;font-size:10px}
+    #hint{display:none}
+    #mini{display:none}
+    #buttons{width:206px;height:200px;bottom:calc(2px + env(safe-area-inset-bottom))}
+    #bShoot{width:78px;height:78px;right:0;bottom:100px;font-size:12px}
+    #bSprint{width:86px;height:86px;right:0;bottom:2px;font-size:12px}
+    #bThrough{width:60px;height:60px;right:88px;bottom:108px;font-size:10px}
+    #bPass{width:66px;height:66px;right:92px;bottom:22px;font-size:10px}
+    #bSwitch{width:48px;height:48px;right:152px;bottom:110px;font-size:9px}
+    #bTackle{width:60px;height:60px;right:0;bottom:2px;font-size:10px}
+    #buttons.defend #bTackle{width:86px;height:86px;right:0;bottom:2px}
+    #buttons.defend #bSprint{width:78px;height:78px;right:0;bottom:100px}
+    /* short landscape: cards move to the top corners, clear of the thumb controls */
+    #pcard{min-width:96px;padding:4px 6px;top:calc(40px + env(safe-area-inset-top));left:calc(8px + env(safe-area-inset-left));bottom:auto}
+    #ocard{top:calc(40px + env(safe-area-inset-top));right:calc(6px + env(safe-area-inset-right));bottom:auto}
+    #stick{width:118px;height:118px}
+    #knob{width:52px;height:52px}
+    .menu-list{gap:6px;min-width:200px}
+    .mbtn{padding:7px 14px;font-size:11.5px}
+    .mbtn.play{padding:10px 15px;font-size:17px}
+    .kick{font-size:9px;letter-spacing:3px}
+    .tagline{font-size:9.5px;margin-top:6px}
+    .card{padding:14px 14px}
+    .card h1{font-size:20px}
+    .card p{font-size:11.5px;margin:4px 0 10px}
+    .btn{padding:8px 16px;font-size:12px}
+    .klist{font-size:11px;line-height:1.7}
+    .tcrest{width:52px;height:58px;font-size:15px}
+  }
+  .credits{font-size:10px;line-height:1.5;color:rgba(190,215,255,.6);margin:12px 0 0;letter-spacing:.3px;text-align:center}
+</style>
+</head>
+<body>
+<div id="game"></div>
+
+<div id="hud">
+  <div id="sb" class="panel">
+    <div class="team"><div class="crest home">ALX</div><div class="tname">ALEX</div></div>
+    <div id="score">0 - 0</div>
+    <div class="team"><div class="tname">NILE</div><div class="crest away">NIL</div></div>
+    <div id="clock">00:00</div>
+  </div>
+
+  <div id="topright">
+    <div class="iconbtn" id="btnPause" title="Pause">II</div>
+    <div class="iconbtn" id="btnCam" title="Camera">CAM</div>
+    <div class="iconbtn" id="btnSet" title="Settings">SET</div>
+  </div>
+
+  <div id="power"><i></i></div>
+  <div id="fps">-- fps</div>
+  <div id="hint"></div>
+  <div id="banner"><span id="bannermain"></span><em id="bannersub"></em></div>
+  <div id="card"><i></i><span id="cardtext"></span></div>
+
+  <div id="pcard" class="panel">
+    <div id="pnum">10</div>
+    <div>
+      <div id="pname">Saden</div>
+      <div id="stam"><div id="stamfill"></div></div>
+    </div>
+  </div>
+
+  <div id="mini" class="panel"><canvas id="minicv" width="150" height="92"></canvas></div>
+
+  <div id="ocard" class="panel"><div id="omark">NIL</div><div>Nile Utd</div></div>
+
+  <div id="touch">
+    <div id="stickzone"></div>
+    <div id="stick"><div id="knob"></div></div>
+    <div id="stickhint">MOVE</div>
+    <div id="buttons">
+      <div class="abtn" id="bShoot">SHOOT</div>
+      <div class="abtn" id="bPass">PASS</div>
+      <div class="abtn" id="bThrough">THRU</div>
+      <div class="abtn" id="bSprint">SPRINT</div>
+      <div class="abtn" id="bSwitch">SWITCH</div>
+      <div class="abtn" id="bTackle">TACKLE</div>
+    </div>
+    <div id="modechip">ATTACK</div>
+  </div>
+  <div id="ctlstrip"></div>
+</div>
+
+<!-- ================= main menu ================= -->
+<div class="overlay show" id="ovMenu">
+  <div class="menu-wrap">
+    <div class="brand">
+      <div class="kick">NEXT GENERATION FOOTBALL EXPERIENCE</div>
+      <h1 class="title">FOOTBALL<br><span>2027</span></h1>
+      <div class="tagline">ALEX <i>vs</i> NILE UTD &nbsp;·&nbsp; NIGHT CUP &nbsp;·&nbsp; 11-A-SIDE</div>
+    </div>
+    <div class="menu-list">
+      <button class="mbtn play" id="btnPlay"><b>PLAY</b><small>KICK OFF NOW</small></button>
+      <button class="mbtn" id="btnModes">GAME MODES</button>
+      <button class="mbtn" id="btnSettings2">SETTINGS</button>
+      <button class="mbtn" id="btnHow">HOW TO PLAY</button>
+      <button class="mbtn" id="btnCredits">CREDITS</button>
+    </div>
+  </div>
+  <div class="mfoot">Ball model: "Simple soccer football" by Smirnoff Alexander, Poly Pizza (CC-BY) · Sound effects: Mixkit (mixkit.co), Mixkit Free License · Built with three.js</div>
+</div>
+
+<!-- ================= match intro ================= -->
+<div class="overlay" id="ovIntro">
+  <div class="intro-wrap">
+    <div class="tside home">
+      <div class="tcrest home">ALX</div>
+      <div class="tname2">ALEX</div>
+      <div class="tform">4-3-3 · HOME</div>
+    </div>
+    <div class="vs">VS</div>
+    <div class="tside away">
+      <div class="tcrest away">NIL</div>
+      <div class="tname2">NILE UTD</div>
+      <div class="tform">4-3-3 · AWAY</div>
+    </div>
+  </div>
+  <div id="introInfo">NIGHT CUP · 3 MINUTE HALVES</div>
+  <button id="btnSkip">SKIP</button>
+</div>
+
+<!-- ================= game modes ================= -->
+<div class="overlay" id="ovModes"><div class="card scroll">
+  <h1>GAME <span>MODES</span></h1>
+  <div class="row"><label>Mode</label><div class="seg" id="segMode">
+    <button data-mode="exhibition" class="sel">EXHIBITION</button></div></div>
+  <div class="row"><label>Difficulty</label><div class="seg" id="segDiff">
+    <button data-d="beginner">BEGINNER</button><button data-d="amateur">AMATEUR</button>
+    <button data-d="pro" class="sel">PRO</button><button data-d="world">WORLD CLASS</button></div></div>
+  <div class="row"><label>Half length</label><div class="seg" id="segHalf">
+    <button data-h="120">2 MIN</button><button data-h="180" class="sel">3 MIN</button><button data-h="300">5 MIN</button></div></div>
+  <button class="btn" id="btnStartMode">KICK OFF</button>
+  <button class="btn ghost" id="btnModesBack">BACK</button>
+  <p class="credits">Exhibition: ALEX vs NILE UTD at the Night Cup. More modes coming.</p>
+</div></div>
+
+<!-- ================= how to play ================= -->
+<div class="overlay" id="ovHow"><div class="card scroll">
+  <h1>HOW TO <span>PLAY</span></h1>
+  <div class="klist">
+    <div><b>MOVE</b> drag anywhere on the left of the screen</div>
+    <div><b>SPRINT</b> hold the big green button</div>
+    <div><b>SHOOT</b> hold the red button to power up, release</div>
+    <div><b>PASS</b> blue button, hold for a longer pass</div>
+    <div><b>THRU</b> gold button, plays the forward run</div>
+    <div><b>SWITCH</b> tap green with no ball, or the white button</div>
+    <div><b>TACKLE</b> tap orange, hold for a slide tackle</div>
+    <div><b>SWIPE UP</b> rainbow flick</div>
+    <div><b>SWIPE DOWN</b> spin turn with the ball</div>
+    <div><b>TAP PITCH</b> knock the ball forward and chase it</div>
+  </div>
+  <p style="font-size:12px;color:#8fb6e8">PC: WASD move, Space sprint, J pass, K shoot, L through, Q switch, E tackle, R rainbow, T spin, G knock, P pause, C camera. The pad switches between ATTACK and DEFEND by itself.</p>
+  <button class="btn" id="btnHowBack">BACK</button>
+</div></div>
+
+<!-- ================= credits ================= -->
+<div class="overlay" id="ovCredits"><div class="card scroll">
+  <h1>CRED<span>ITS</span></h1>
+  <p>FOOTBALL 2027 is a self-contained browser game. Everything you see is generated in code except the ball model and the recorded sound effects.</p>
+  <div class="klist">
+    <div><b>BALL</b> "Simple soccer football" by Smirnoff Alexander, Poly Pizza (CC-BY)</div>
+    <div><b>SOUND</b> Mixkit (mixkit.co), Mixkit Free License</div>
+    <div><b>ENGINE</b> three.js</div>
+  </div>
+  <button class="btn" id="btnCreditsBack">BACK</button>
+</div></div>
+
+<!-- ================= pause ================= -->
+<div class="overlay" id="ovPause"><div class="card">
+  <h1>PAUSED</h1>
+  <p id="pauseSub">FOOTBALL 2027</p>
+  <div class="pscore"><span>ALEX</span><b id="pauseScore">0 - 0</b><span>NILE</span></div>
+  <div id="pauseTime">00:00 · FIRST HALF</div>
+  <div><button class="btn" id="btnResume">RESUME</button></div>
+  <div>
+    <button class="btn ghost" id="btnRestart1">RESTART MATCH</button>
+    <button class="btn ghost" id="btnPauseSet">SETTINGS</button>
+    <button class="btn ghost" id="btnPauseMenu">MAIN MENU</button>
+  </div>
+  <p class="credits">Ball model: "Simple soccer football" by Smirnoff Alexander, Poly Pizza (CC-BY) · Sound effects: Mixkit (mixkit.co), Mixkit Free License · Built with three.js</p>
+</div></div>
+
+<div class="overlay" id="ovHalf"><div class="card">
+  <h1>HALF TIME</h1>
+  <div class="big" id="halfScore">0 - 0</div>
+  <div class="stats" id="halfStats"></div>
+  <p>Second half starts in a moment.</p>
+  <button class="btn" id="btnSecond">START SECOND HALF</button>
+</div></div>
+
+<div class="overlay" id="ovFull"><div class="card">
+  <h1>FULL TIME</h1>
+  <div class="big" id="fullScore">0 - 0</div>
+  <div class="stats" id="fullStats"></div>
+  <p id="fullLine">Good match.</p>
+  <button class="btn" id="btnRestart2">PLAY AGAIN</button>
+  <button class="btn ghost" id="btnFullMenu">MAIN MENU</button>
+</div></div>
+
+<div class="overlay" id="ovSet"><div class="card scroll">
+  <button class="xbtn" id="btnSetX" aria-label="Close settings" title="Close">&#10005;</button>
+  <h1>SETTINGS</h1>
+  <div class="row"><label>Graphics</label><div class="seg" id="segQ">
+    <button data-q="low">LITE</button><button data-q="high" class="sel">STANDARD</button></div></div>
+  <div class="row"><label>Camera</label><div class="seg" id="segCam">
+    <button data-cam="follow" class="sel">FOLLOW</button><button data-cam="wide">WIDE</button><button data-cam="broadcast">BROADCAST</button></div></div>
+  <div class="row"><label>Sound</label><div class="seg" id="segS">
+    <button data-s="on" class="sel">ON</button><button data-s="off">OFF</button></div></div>
+  <div class="row"><label>Volume</label><input id="vol" type="range" min="0" max="100" value="55"></div>
+  <div class="row"><label>Touch controls</label><div class="seg" id="segT">
+    <button data-t="auto" class="sel">AUTO</button><button data-t="on">ON</button><button data-t="off">OFF</button></div></div>
+  <div class="row"><label>Resolution</label><div class="seg" id="segR">
+    <button data-r="1" class="sel">100%</button><button data-r="0.85">85%</button><button data-r="0.7">70%</button></div></div>
+  <div class="row"><label>Show FPS</label><div class="seg" id="segF">
+    <button data-f="off" class="sel">OFF</button><button data-f="on">ON</button></div></div>
+  <p style="font-size:11.5px;color:#8fb6e8;margin-top:12px">Desktop: WASD move, Space sprint, J pass, K shoot, L through, Q switch, E tackle, R rainbow, T spin, G knock.</p>
+  <button class="btn" id="btnCloseSet">CLOSE</button>
+</div></div>
+
+<div id="rotate">ROTATE YOUR PHONE<span>FOOTBALL 2027 is landscape only</span></div>
+
+<div id="loading">LOADING FOOTBALL 2027</div>
+
+<script type="module" src="./game.js"></script>
+</body>
+</html>
