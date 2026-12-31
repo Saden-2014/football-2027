@@ -26,7 +26,8 @@ const SETTINGS = {
   scale: 1,
   half: 180,
   teamHome: 'alex',
-  teamAway: 'nile'
+  teamAway: 'nile',
+  camDist: 1
 };
 
 /* saved locally so the setup survives a reload */
@@ -979,6 +980,7 @@ const match = {
 let pendingOffside = null;   // { player, team, t } set when a pass finds a man in an offside position
 
 function resetPositions(kickoffTeam) {
+  match.celebrating = false;
   for (const p of players) {
     const t = p.formationTarget(new THREE.Vector3());
     p.place(t.x, t.z);
@@ -1621,6 +1623,7 @@ function tryPossession(dt) {
    rules: goals, out of play, clock
    --------------------------------------------------------- */
 function checkGoal() {
+  if (match.celebrating) return 0;   // one goal per ball in the net
   if (ball.pos.x > HL + 0.25 && Math.abs(ball.pos.z) < GOAL_W / 2 && ball.pos.y < GOAL_H) return sideSwap;
   if (ball.pos.x < -HL - 0.25 && Math.abs(ball.pos.z) < GOAL_W / 2 && ball.pos.y < GOAL_H) return -sideSwap;
   return 0;
@@ -1640,16 +1643,18 @@ function scoreGoal(team) {
       }
     }
   }
-  match.goalCam = 1.9;
+  match.goalCam = 2.1;
+  cameraShake(0.34, 0.35);
   match.goalScorer = scorer;
   match.crowdSurge = 1.6;
   sfx.goal();
   match.phase = 'kickoff';
   match.goalFlash = 0.9;
-  match.restartTimer = 2.4;
+  // he celebrates where he scored: the kick off reset waits for the celebration
+  match.restartTimer = 3.2;
+  match.celebrating = true;
+  match.kickoffTeam = team === 1 ? -1 : 1;
   ball.owner = null; ball.vel.set(0, 0, 0);
-  ball.pos.set(0, BALL_R, 0);
-  resetPositions(team === 1 ? -1 : 1);
 }
 
 /* ---------------------------------------------------------
@@ -2607,7 +2612,14 @@ function updateMatch(dt) {
   updateMode(dt);
   if (match.phase === 'kickoff') {
     match.restartTimer -= dt;
-    if (match.restartTimer <= 0) {
+    if (match.celebrating) {
+      if (match.restartTimer <= 0) {
+        match.celebrating = false;
+        ball.pos.set(0, BALL_R, 0); ball.vel.set(0, 0, 0);
+        resetPositions(match.kickoffTeam);
+        match.restartTimer = 1.2;
+      }
+    } else if (match.restartTimer <= 0) {
       /* his kick off does not start until he actually plays the ball */
       const hisKickoff = match.kickoffTeam === 1 && !match.started;
       if (hisKickoff && !anyInput() && match.restartTimer > -15) {
@@ -2654,7 +2666,7 @@ function updateMatch(dt) {
     updateControlled(dt);
     updateKeepers(dt);
     updateReferee(dt);
-    const waiting = match.phase === 'kickoff' && !match.started;
+    const waiting = (match.phase === 'kickoff' && !match.started) || match.celebrating;
     for (const p of players) {
       if (p.kickCd > 0) p.kickCd -= dt;
       if (p.tackleCd > 0) p.tackleCd -= dt;
@@ -2726,27 +2738,63 @@ function updateMatch(dt) {
 /* ---------------------------------------------------------
    camera
    --------------------------------------------------------- */
-let camMode = 'follow';
+let camMode = 'follow';   // synced from SETTINGS once the saved settings are in
 const camPos = new THREE.Vector3(0, 34, 62);
 const camLook = new THREE.Vector3(0, 0, 0);
 
 const _camT = new THREE.Vector3(), _camL = new THREE.Vector3();
+let shakeT = 0, shakeAmp = 0;
+function cameraShake(amp, dur) { shakeAmp = Math.max(shakeAmp, amp); shakeT = Math.max(shakeT, dur); }
+function applyCameraShake(dt) {
+  if (shakeT > 0) {
+    shakeT = Math.max(0, shakeT - dt);
+    const a = shakeAmp * (shakeT / 0.35);
+    camera.position.x += (Math.random() - 0.5) * a;
+    camera.position.y += (Math.random() - 0.5) * a * 0.6;
+    if (shakeT === 0) shakeAmp = 0;
+  }
+}
+
+let camModePrev = null, camBlendT = 0;
+
+/* below the roof the camera has to stay over the pitch, or it clips the stands.
+   Above the roof line it is looking down through the open sky, so it is free. */
+function camClampToPitch(v) {
+  if (v.y < 34) {
+    v.x = THREE.MathUtils.clamp(v.x, -HL + 4, HL - 4);
+    v.z = THREE.MathUtils.clamp(v.z, -HW + 3, HW - 3);
+  }
+  v.y = THREE.MathUtils.clamp(v.y, 3.2, 190);
+  return v;
+}
+
 function updateCamera(dt) {
   if (app.screen === 'menu' || app.screen === 'intro') { cinematicCamera(dt); return; }
   const aspect = window.innerWidth / window.innerHeight;
   const portrait = aspect < 0.95;
   const wantFov = portrait ? 62 : 48;
-  if (Math.abs(camera.fov - wantFov) > 0.01) { camera.fov = wantFov; camera.updateProjectionMatrix(); }
+  if (Math.abs(camera.fov - wantFov) > 0.02) {
+    camera.fov += (wantFov - camera.fov) * Math.min(1, dt * 3.5);
+    camera.updateProjectionMatrix();
+  }
+  if (camMode !== camModePrev) { camModePrev = camMode; camBlendT = 0.6; }
+  if (camBlendT > 0) camBlendT = Math.max(0, camBlendT - dt);
+  // a slower glide while the view is changing, a tighter one once it has settled
+  let rate = camBlendT > 0 ? 0.05 : 0.008;
   let target = _camT, look = _camL;
 
   if (match.goalCam > 0 && match.goalScorer) {
-    // short cinematic beat on the scorer, then back to the match camera
+    // a slow arc round the scorer: him, the goal he just scored in, and the crowd behind it
     const s = match.goalScorer;
-    const a = match.goalCam * 1.7;
-    target.set(s.pos.x + Math.cos(a) * 11, 6.5, s.pos.z + Math.sin(a) * 11);
-    look.set(s.pos.x, 1.4, s.pos.z);
-    const kk = 1 - Math.pow(0.01, dt);
+    const gx = side(s.team) === 1 ? HL : -HL;      // the goal he scored in
+    const away = s.pos.x > gx ? -1 : 1;            // back out onto the pitch
+    const drift = match.goalCam * 0.22;            // a slow drift, not a whip round
+    target.set(s.pos.x + away * Math.cos(drift) * 16, 10, s.pos.z + Math.sin(drift + 0.5) * 13);
+    look.set(s.pos.x * 0.55 + gx * 0.45, 1.6, s.pos.z * 0.6);
+    camClampToPitch(target);
+    const kk = 1 - Math.pow(0.02, dt);
     camPos.lerp(target, kk); camLook.lerp(look, kk);
+    applyCameraShake(dt);
     camera.position.copy(camPos);
     camera.lookAt(camLook);
     return;
@@ -2757,8 +2805,10 @@ function updateCamera(dt) {
     const bx = THREE.MathUtils.clamp(ball.pos.x * 0.55 + controlled.pos.x * 0.45, -HL + 10, HL - 10);
     target.set(bx, portrait ? 34 : 26, HW + (portrait ? 16 : 8));
     look.set(bx, 1.2, THREE.MathUtils.clamp(ball.pos.z * 0.25, -12, 12));
+    camClampToPitch(target);
     const kb = 1 - Math.pow(0.01, dt);
     camPos.lerp(target, kb); camLook.lerp(look, kb);
+    applyCameraShake(dt);
     camera.position.copy(camPos);
     camera.lookAt(camLook);
     sun.position.set(camPos.x + 40, 70, 40);
@@ -2767,30 +2817,37 @@ function updateCamera(dt) {
   }
 
   if (camMode === 'wide') {
-    // high wide shot from inside the ground, whole pitch in frame
-    target.set(0, portrait ? 118 : 68, portrait ? 30 : 26);
-    look.set(0, 0, 0);
+    /* the complete match area: the height is set from the screen shape so all
+       four corners and both goals stay in frame on any landscape screen */
+    const h = THREE.MathUtils.clamp(72 * Math.pow(2.0 / Math.max(aspect, 0.6), 1.15), 72, 190);
+    target.set(0, h, portrait ? 44 : 38);
+    look.set(0, 2, portrait ? 6 : 8);
   } else {
-    // follow the player under control: high, close behind him, the way a phone
-    // football game frames the man on the ball
+    // follow the player under control: behind him, high enough to see the pitch ahead
     const p = controlled;
     const dir = side(p.team);
     const ax = p.pos.x * 0.82 + ball.pos.x * 0.18;
     const az = p.pos.z * 0.86 + ball.pos.z * 0.14;
     const desk = !touchOn();
-    const back = portrait ? 19 : (desk ? 14.5 : 15.5);
-    const high = portrait ? 23 : (desk ? 15.5 : 16.5);
-    const camX = THREE.MathUtils.clamp(ax - dir * back + p.vel.x * 0.10, -HL - 6, HL + 6);
-    target.set(camX, high, az * 0.72 + 3.5);
+    const zoom = SETTINGS.camDist || 1;
+    const back = (portrait ? 19 : (desk ? 14 : 13.5)) * zoom;
+    const high = (portrait ? 22 : (desk ? 14 : 13.5)) * zoom;
+    // stay behind him, but never so far back that the camera leaves the pitch
+    const camX = THREE.MathUtils.clamp(ax - dir * back + p.vel.x * 0.10, -HL + 5, HL - 5);
+    // a natural side offset: he sits a little off centre with the pitch ahead of him
+    const sideOff = THREE.MathUtils.clamp(az * 0.30, -7, 7);
+    target.set(camX, high, THREE.MathUtils.clamp(az * 0.62 + sideOff + 4.5, -HW + 4, HW - 4));
     look.set(
-      THREE.MathUtils.clamp(ax + dir * 10 + p.vel.x * 0.18, -HL + 1, HL - 1),
+      THREE.MathUtils.clamp(ax + dir * 12 + p.vel.x * 0.18, -HL + 1, HL - 1),
       0.7,
-      az * 0.82
+      az * 0.78
     );
   }
-  const k = 1 - Math.pow(0.0009, dt);
+  const k = 1 - Math.pow(rate, dt);
   camPos.lerp(target, k);
   camLook.lerp(look, k);
+  camClampToPitch(camPos);
+  applyCameraShake(dt);
   camera.position.copy(camPos);
   camera.lookAt(camLook);
   sun.position.set(camPos.x + 40, 70, 40);
@@ -2915,6 +2972,8 @@ document.querySelectorAll('#segS button').forEach(b => b.onclick = () => {
   sfx.setVol(); if (SETTINGS.sound) sfx.resume();
 });
 document.getElementById('vol').oninput = (e) => { SETTINGS.volume = e.target.value / 100; sfx.setVol(); };
+document.getElementById('camd').oninput = (e) => { SETTINGS.camDist = e.target.value / 100; };
+document.getElementById('camd').addEventListener('input', () => saveSettings());
 document.querySelectorAll('#segT button').forEach(b => b.onclick = () => {
   SETTINGS.touch = b.dataset.t;
   document.querySelectorAll('#segT button').forEach(x => x.classList.toggle('sel', x === b));
@@ -3144,6 +3203,7 @@ document.querySelectorAll('#segR button').forEach(b => b.onclick = () => {
 function syncSettingsUI() {
   const pick = (sel, attr, val) => document.querySelectorAll(sel + ' button').forEach(b => b.classList.toggle('sel', b.dataset[attr] === String(val)));
   pick('#segQ', 'q', SETTINGS.quality);
+  camMode = SETTINGS.camera || 'follow';
   pick('#segCam', 'cam', camMode);
   pick('#segS', 's', SETTINGS.sound ? 'on' : 'off');
   pick('#segT', 't', SETTINGS.touch);
@@ -3153,6 +3213,8 @@ function syncSettingsUI() {
   pick('#segHalf', 'h', SETTINGS.half);
   const v = document.getElementById('vol');
   if (v) v.value = Math.round(SETTINGS.volume * 100);
+  const cd = document.getElementById('camd');
+  if (cd) cd.value = Math.round((SETTINGS.camDist || 1) * 100);
 }
 
 /* every settings change is remembered */
@@ -3163,6 +3225,17 @@ document.querySelectorAll('#segQ button, #segCam button, #segS button, #segT but
 });
 document.getElementById('vol').addEventListener('input', () => saveSettings());
 document.getElementById('vol').addEventListener('change', () => saveSettings());
+
+/* every handler is attached by now: replay the first tap if it arrived too early */
+window.__uiReady = true;
+(function replayEarlyTap() {
+  const q = window.__tapQueue || [];
+  window.__tapQueue = [];
+  const last = q[q.length - 1];
+  if (!last) return;
+  const el = document.getElementById(last);
+  if (el && typeof el.click === 'function') setTimeout(() => { el.click(); }, 0);
+})();
 
 /* PC: hide the touch pad once keyboard input is in use, bring it back on touch */
 window.addEventListener('keydown', () => document.body.classList.add('kb'), { once: true });
