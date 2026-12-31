@@ -386,6 +386,33 @@
   .mcrest{width:26px;height:26px;border-radius:50%;border:2px solid rgba(255,255,255,.5);box-shadow:0 2px 8px rgba(0,0,0,.45)}
   .mnum{font-size:34px;font-weight:900;letter-spacing:.02em;font-variant-numeric:tabular-nums}
   .btn.wide{width:100%;margin-top:14px}
+
+.cp-head{display:flex;align-items:center;justify-content:space-between;gap:8px;flex:none}
+.cp-h{font-size:15px;font-weight:800;letter-spacing:1.4px;font-style:italic;margin:0}
+.cp-sub{font-size:8.5px;color:#8fb6e8;letter-spacing:.7px;margin-top:2px}
+.cp-body{flex:1;min-height:0;overflow:auto;display:flex;gap:8px}
+.cp-foot{display:flex;gap:8px;flex:none;align-items:stretch}
+.cp-btn{background:linear-gradient(180deg,#2f74ff,#1b4fbf);border:0;color:#fff;border-radius:10px;padding:8px 14px;font-weight:800;font-size:10px;letter-spacing:.8px;cursor:pointer;font-family:inherit}
+.cp-btn.g{background:rgba(255,255,255,.08);border:1px solid rgba(140,190,255,.35)}
+.cp-btn.y{background:linear-gradient(180deg,#ffd24a,#e0a400);color:#20180a}
+.cp-tbl{width:100%;border-collapse:collapse;font-size:9px}
+.cp-tbl th{color:#7fa6d8;font-weight:700;text-align:left;padding:2px 4px;font-size:8px;letter-spacing:.5px}
+.cp-tbl td{padding:2px 4px;border-top:1px solid rgba(120,180,255,.12);color:#dbe9ff}
+.cp-tbl tr.me td{background:rgba(47,116,255,.22);color:#fff;font-weight:700}
+.cp-col{flex:1;min-width:0;overflow:auto}
+#cnBody>.cp-col:first-child{flex:0 0 56%}
+.cp-round{flex:none;width:150px;display:flex;flex-direction:column;gap:5px}
+.cp-rn{font-size:8px;letter-spacing:1px;color:#8fb6e8;font-weight:800}
+.cp-tie{background:rgba(255,255,255,.05);border:1px solid rgba(120,180,255,.16);border-radius:8px;padding:4px 6px;font-size:8.6px;display:flex;flex-direction:column;gap:2px}
+.cp-tie.me{border-color:#63a6ff;box-shadow:0 0 0 1px rgba(99,166,255,.4) inset}
+.cp-tie .row{display:flex;justify-content:space-between;gap:6px}
+.cp-tie .w{color:#ffd24a;font-weight:800}
+.cp-fx{font-size:8.6px;display:flex;justify-content:space-between;padding:3px 5px;border-radius:6px;background:rgba(255,255,255,.04);margin-bottom:3px}
+.cp-fx.me{background:rgba(47,116,255,.2)}
+.cp-chip{display:inline-block;padding:4px 9px;border-radius:8px;border:1px solid rgba(140,190,255,.3);background:rgba(255,255,255,.05);color:#cfe3ff;font-size:9px;font-weight:700;margin:0 5px 5px 0;cursor:pointer}
+.cp-chip.on{background:linear-gradient(180deg,#2f74ff,#1b4fbf);border-color:#63a6ff;color:#fff}
+.cp-champ{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;flex:1;color:#ffd24a;font-weight:800;font-size:15px;letter-spacing:1px;text-align:center}
+.cp-lbl{font-size:8px;letter-spacing:1.2px;color:#8fb6e8;font-weight:800;margin:0 0 3px}
 </style>
 </head>
 <body>
@@ -807,6 +834,8 @@ document.addEventListener('pointerdown', function (e) {
 
 <!-- ================= app shell: main menu, modes, teams, setup, preview ================= -->
 <div class="overlay" id="ovApp">
+    
+
   <aside class="ap-rail">
     <div class="ap-logo">27</div>
     <button class="ap-ri sel" data-go="menu" title="Main menu">&#8962;</button>
@@ -929,7 +958,23 @@ document.addEventListener('pointerdown', function (e) {
     </section>
 
     <div class="ap-toast" id="apToast"></div>
-  </main>
+  <section class="ap-scr" id="scrComp">
+      <div class="cp-head"><div><h2 class="cp-h" id="cpTitle">COMPETITION</h2><div class="cp-sub" id="cpSub"></div></div>
+        <button class="cp-btn g" id="cpBack">BACK</button></div>
+      <div class="cp-body" id="cpBody"></div>
+      <div class="cp-foot">
+        <button class="cp-btn y" id="cpPlay">PLAY NEXT MATCH</button>
+        <button class="cp-btn g" id="cpSim">SIMULATE</button>
+        <button class="cp-btn g" id="cpNew">NEW COMPETITION</button>
+      </div>
+    </section>
+    <section class="ap-scr" id="scrCompNew">
+      <div class="cp-head"><div><h2 class="cp-h">NEW COMPETITION</h2><div class="cp-sub" id="cnSub"></div></div>
+        <button class="cp-btn g" id="cnBack">BACK</button></div>
+      <div class="cp-body" id="cnBody"></div>
+      <div class="cp-foot"><button class="cp-btn y" id="cnCreate">CREATE THE COMPETITION</button></div>
+    </section>
+    </main>
 </div>
 
 <script type="module" src="./game.js"></script>

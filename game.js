@@ -2894,6 +2894,7 @@ function updateMatch(dt) {
       const d = match.scoreHome - match.scoreAway;
       document.getElementById('fullLine').textContent = d === 0 ? 'A draw.' : (d > 0 ? teamName(1) + ' win.' : teamName(-1) + ' win.');
       document.getElementById('ovFull').classList.add('show');
+      compOnFullTime(match.scoreHome, match.scoreAway);
       sfx.whistle();
     }
   }
@@ -3601,21 +3602,23 @@ const APP = {
       if (s.mode) APP.mode = s.mode;
       if (s.setup) Object.assign(APP.setup, s.setup);
       if (s.lastResult) APP.lastResult = s.lastResult;
+      if (s.comps) APP.comps = s.comps;
+      if (s.activeComp) APP.activeComp = s.activeComp;
     }
   } catch (e) {}
 })();
 function saveApp() {
-  try { localStorage.setItem(SAVE_KEY, JSON.stringify({ home: APP.home, away: APP.away, mode: APP.mode, setup: APP.setup, lastResult: APP.lastResult })); } catch (e) {}
+  try { localStorage.setItem(SAVE_KEY, JSON.stringify({ home: APP.home, away: APP.away, mode: APP.mode, setup: APP.setup, lastResult: APP.lastResult, comps: APP.comps, activeComp: APP.activeComp })); } catch (e) {}
 }
 
 const MODES = [
   { id: 'quick', name: 'QUICK MATCH', ic: '\u26BD', desc: 'One match with the teams you pick, straight to kick off.', ready: true },
   { id: 'friendly', name: 'FRIENDLY', ic: '\uD83E\uDD1D', desc: 'Same match engine with nothing riding on the result.', ready: true },
-  { id: 'tournament', name: 'TOURNAMENT', ic: '\uD83C\uDFC6', desc: 'Groups then knockout, trophy for the winner.', ready: false },
-  { id: 'cup', name: 'KNOCKOUT CUP', ic: '\uD83E\uDD47', desc: 'Single elimination bracket from 4 to 32 teams.', ready: false },
-  { id: 'league', name: 'LEAGUE', ic: '\uD83D\uDCCA', desc: 'Fixtures every week, table, top scorers.', ready: false },
-  { id: 'international', name: 'INTERNATIONAL', ic: '\uD83C\uDF0D', desc: 'Nations only, continental and world championships.', ready: false },
-  { id: 'custom', name: 'CUSTOM CUP', ic: '\uD83D\uDEE0', desc: 'Your name, your teams, your format.', ready: false },
+  { id: 'tournament', name: 'TOURNAMENT', ic: '\uD83C\uDFC6', desc: 'Groups then knockout, trophy for the winner.', ready: true },
+  { id: 'cup', name: 'KNOCKOUT CUP', ic: '\uD83E\uDD47', desc: 'Single elimination bracket from 4 to 32 teams.', ready: true },
+  { id: 'league', name: 'LEAGUE', ic: '\uD83D\uDCCA', desc: 'Fixtures every week, table, top scorers.', ready: true },
+  { id: 'international', name: 'INTERNATIONAL', ic: '\uD83C\uDF0D', desc: 'Nations only, continental and world championships.', ready: true },
+  { id: 'custom', name: 'CUSTOM CUP', ic: '\uD83D\uDEE0', desc: 'Your name, your teams, your format.', ready: true },
   { id: 'training', name: 'TRAINING', ic: '\uD83C\uDFAF', desc: 'Free practice: dribble, shoot, no clock.', ready: false }
 ];
 const STADIUMS = [
@@ -3627,6 +3630,7 @@ const DIFF_ORDER = ['beginner', 'amateur', 'pro', 'world'];
 
 const $ = (id) => document.getElementById(id);
 const ovAppEl = $('ovApp');
+APP.comps = APP.comps || {};
 const SCREENS = { menu: $('scrMenu'), modes: $('scrModes'), teams: $('scrTeams'), setup: $('scrSetup'), preview: $('scrPreview'), soon: $('scrSoon') };
 let appScreen = 'menu';
 
@@ -3696,6 +3700,7 @@ function renderModes() {
     uiClick();
     if (!m.ready) { toast(m.name + ' opens in the next phase'); return; }
     APP.mode = m.id; saveApp();
+    if (COMP_MODES.indexOf(m.id) >= 0) { cpOpenNew(m.id); return; }
     showScreen('teams');
   });
 }
@@ -3806,6 +3811,8 @@ function startFromApp() {
   applyWeatherLook();
   saveApp();
   ovAppEl.classList.remove('show');
+  const _bfm = document.getElementById('btnFullMenu');
+  if (_bfm) { _bfm.textContent = 'MAIN MENU'; _bfm.onclick = () => goMenu(); }
   app.screen = 'match';
   setHud(true);
   startMatch();
@@ -3891,3 +3898,389 @@ setInterval(() => {
     _lastSeenPhase = match.phase;
   } catch (e) {}
 }, 400);
+
+/* ==========================================================
+   PHASE 2: COMPETITION ENGINES
+   league (fixtures + table), knockout cup (bracket),
+   groups + knockout, custom cup. Everything is saved data.
+   ========================================================== */
+const COMP_MODES = ['tournament', 'cup', 'league', 'international', 'custom'];
+
+function cpTeam(id) { return TEAMS.find(t => t.id === id) || TEAMS[0]; }
+function cpOvr(id) { const t = cpTeam(id); return t.ovr || 78; }
+function cpName(id) { return cpTeam(id).name; }
+function cpShort(id) { return cpTeam(id).short; }
+function cpShuffle(a) {
+  for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); const x = a[i]; a[i] = a[j]; a[j] = x; }
+  return a;
+}
+
+/* round robin: every pair once, home and away alternating */
+function cpFixtures(ids) {
+  const list = ids.slice(); if (list.length % 2) list.push(null);
+  const n = list.length, out = [];
+  for (let r = 0; r < n - 1; r++) {
+    for (let i = 0; i < n / 2; i++) {
+      const a = list[i], b = list[n - 1 - i];
+      if (a && b) out.push({ r: r, h: (r % 2 ? b : a), a: (r % 2 ? a : b), hs: null, as: null, done: false, winner: null, pen: null });
+    }
+    list.splice(1, 0, list.pop());
+  }
+  return out;
+}
+
+function cpTable(ids, fixtures) {
+  const t = {};
+  ids.forEach(id => { t[id] = { id: id, p: 0, w: 0, d: 0, l: 0, gf: 0, ga: 0, pts: 0 }; });
+  fixtures.forEach(f => {
+    if (!f.done) return;
+    const H = t[f.h], A = t[f.a]; if (!H || !A) return;
+    H.p++; A.p++; H.gf += f.hs; H.ga += f.as; A.gf += f.as; A.ga += f.hs;
+    if (f.hs > f.as) { H.w++; A.l++; H.pts += 3; }
+    else if (f.hs < f.as) { A.w++; H.l++; A.pts += 3; }
+    else { H.d++; A.d++; H.pts++; A.pts++; }
+  });
+  return Object.keys(t).map(k => t[k]).sort((a, b) =>
+    (b.pts - a.pts) || ((b.gf - b.ga) - (a.gf - a.ga)) || (b.gf - a.gf) || (a.id < b.id ? -1 : 1));
+}
+
+/* a plausible scoreline from the two overall ratings */
+function cpSimScore(h, a) {
+  const edge = (cpOvr(h) - cpOvr(a)) / 7 + 0.4;
+  const goals = (b) => { let s = 0; for (let i = 0; i < 6; i++) { if (Math.random() < 0.26 + b * 0.05) s++; } return Math.min(s, 5); };
+  return [goals(edge), goals(-edge)];
+}
+function cpSimFixture(f) {
+  const s = cpSimScore(f.h, f.a);
+  f.hs = s[0]; f.as = s[1]; f.done = true;
+  if (f.hs === f.as) { f.pen = Math.random() < 0.5 ? 'h' : 'a'; f.winner = f.pen === 'h' ? f.h : f.a; }
+  else f.winner = f.hs > f.as ? f.h : f.a;
+}
+
+function cpRoundName(sz) {
+  return sz === 16 ? 'ROUND OF 16' : sz === 8 ? 'QUARTER-FINALS' : sz === 4 ? 'SEMI-FINALS' : sz === 2 ? 'FINAL' : 'ROUND';
+}
+function cpMakeRounds(ids) {
+  const first = [];
+  for (let i = 0; i < ids.length; i += 2) first.push({ h: ids[i], a: ids[i + 1], hs: null, as: null, done: false, winner: null, pen: null });
+  const rounds = [{ name: cpRoundName(ids.length), ties: first }];
+  for (let s = ids.length / 2; s >= 2; s /= 2) {
+    const ties = [];
+    for (let i = 0; i < s / 2; i++) ties.push({ h: null, a: null, hs: null, as: null, done: false, winner: null, pen: null });
+    rounds.push({ name: cpRoundName(s), ties: ties });
+  }
+  return rounds;
+}
+
+function cpNewComp(kind, size, meId, mode) {
+  const nationsOnly = mode === 'international';
+  let pool = TEAMS.filter(t => nationsOnly ? t.cat === 'nation' : t.cat !== 'nation').map(t => t.id);
+  if (pool.length < size) pool = TEAMS.map(t => t.id);
+  const others = cpShuffle(pool.filter(id => id !== meId));
+  const ids = cpShuffle([meId].concat(others.slice(0, size - 1)));
+  const c = { id: 'c' + Date.now().toString(36), kind: kind, mode: mode || kind, me: meId, size: ids.length, teamIds: ids, champion: null, created: Date.now() };
+  if (kind === 'league') { c.fixtures = cpFixtures(ids); }
+  else if (kind === 'cup') { c.rounds = cpMakeRounds(ids); c.ri = 0; }
+  else {
+    c.groups = []; c.stage = 'groups'; c.rounds = null; c.ri = 0;
+    for (let i = 0; i + 4 <= ids.length; i += 4) {
+      const gt = ids.slice(i, i + 4);
+      c.groups.push({ name: 'GROUP ' + String.fromCharCode(65 + c.groups.length), teamIds: gt, fixtures: cpFixtures(gt) });
+    }
+  }
+  APP.comps[c.id] = c; APP.activeComp = c.id; saveApp();
+  return c;
+}
+
+function cpGroupRoundDone(c, r) {
+  return c.groups.every(g => g.fixtures.filter(f => f.r === r).every(f => f.done));
+}
+function cpGroupNextR(c) {
+  for (let r = 0; r < 40; r++) {
+    const any = c.groups.some(g => g.fixtures.some(f => f.r === r));
+    if (!any) return -1;
+    if (!cpGroupRoundDone(c, r)) return r;
+  }
+  return -1;
+}
+function cpBuildKO(c) {
+  const tbls = c.groups.map(g => cpTable(g.teamIds, g.fixtures));
+  const order = [];
+  for (let i = 0; i + 1 < tbls.length; i += 2) {
+    const A = tbls[i], B = tbls[i + 1];
+    order.push(A[0].id, B[1].id, B[0].id, A[1].id);
+  }
+  if (tbls.length === 1) order.push(tbls[0][0].id, tbls[0][1].id);
+  c.rounds = cpMakeRounds(order); c.ri = 0; c.stage = 'ko';
+}
+
+/* what is next for the user's club, if anything */
+function cpNextForUser(c) {
+  if (!c || c.champion) return null;
+  if (c.kind === 'league') {
+    const f = c.fixtures.find(x => !x.done && (x.h === c.me || x.a === c.me));
+    return f ? { fix: f, where: 'league', r: f.r } : null;
+  }
+  if (c.kind === 'cup') {
+    const r = c.rounds[c.ri]; if (!r) return null;
+    const t = r.ties.find(x => !x.done && (x.h === c.me || x.a === c.me));
+    return t ? { fix: t, where: 'cup', r: c.ri } : null;
+  }
+  if (c.stage === 'groups') {
+    const r = cpGroupNextR(c); if (r < 0) return null;
+    for (const g of c.groups) {
+      const f = g.fixtures.find(x => x.r === r && !x.done && (x.h === c.me || x.a === c.me));
+      if (f) return { fix: f, where: 'groups', r: r };
+    }
+    return null;
+  }
+  const rr = c.rounds[c.ri]; if (!rr) return null;
+  const t = rr.ties.find(x => !x.done && (x.h === c.me || x.a === c.me));
+  return t ? { fix: t, where: 'ko', r: c.ri } : null;
+}
+
+function cpPlay(c, nx) {
+  if (!nx || !nx.fix) { toast('Nothing left for your club in this competition'); return; }
+  APP.home = nx.fix.h; APP.away = nx.fix.a;
+  APP.pending = { comp: c.id, where: nx.where, r: nx.r };
+  saveApp();
+  startFromApp();
+}
+
+function cpAdvance(c) {
+  if (c.kind === 'league') {
+    if (c.fixtures.every(f => f.done)) c.champion = cpTable(c.teamIds, c.fixtures)[0].id;
+    return;
+  }
+  const r = c.rounds[c.ri];
+  if (!r || r.ties.some(t => !t.done)) return;
+  if (c.ri === c.rounds.length - 1) { c.champion = r.ties[0].winner; return; }
+  const nxt = c.rounds[c.ri + 1];
+  nxt.ties.forEach((t, i) => { t.h = r.ties[2 * i].winner; t.a = r.ties[2 * i + 1].winner; });
+  c.ri++;
+}
+
+/* everything else in the current matchday plays out on its own */
+function cpSimRest(c, where, r) {
+  if (where === 'league') { c.fixtures.forEach(f => { if (f.r === r && !f.done) cpSimFixture(f); }); }
+  else if (where === 'groups') { c.groups.forEach(g => g.fixtures.forEach(f => { if (f.r === r && !f.done) cpSimFixture(f); })); }
+  else { const rd = c.rounds[c.ri]; if (rd) rd.ties.forEach(t => { if (!t.done) cpSimFixture(t); }); }
+  if (c.kind === 'groups' && c.stage === 'groups') {
+    const allDone = c.groups.every(g => g.fixtures.every(f => f.done));
+    if (allDone) cpBuildKO(c);
+  }
+  cpAdvance(c);
+}
+
+/* called from the full-time block */
+function compOnFullTime(hs, as) {
+  const p = APP.pending; if (!p) return;
+  APP.pending = null;
+  const c = APP.comps[p.comp]; if (!c) return;
+  let fix = null;
+  if (p.where === 'league') fix = c.fixtures.find(f => !f.done && f.r === p.r && (f.h === APP.home || f.a === APP.home));
+  else if (p.where === 'groups') { for (const g of c.groups) { const f = g.fixtures.find(x => !x.done && x.r === p.r && (x.h === APP.home || x.a === APP.home)); if (f) { fix = f; break; } } }
+  else if (c.rounds && c.rounds[c.ri]) fix = c.rounds[c.ri].ties.find(t => !t.done && (t.h === APP.home || t.a === APP.home));
+  if (fix) {
+    fix.hs = hs; fix.as = as; fix.done = true;
+    if (hs === as) { fix.pen = Math.random() < 0.5 ? 'h' : 'a'; fix.winner = fix.pen === 'h' ? fix.h : fix.a; }
+    else fix.winner = hs > as ? fix.h : fix.a;
+  }
+  cpSimRest(c, p.where, p.r);
+  saveApp();
+  const b = document.getElementById('btnFullMenu');
+  if (b) {
+    b.textContent = 'COMPETITION';
+    b.onclick = () => { document.getElementById('ovFull').classList.remove('show'); ovAppEl.classList.add('show'); showScreen('comp'); };
+  }
+  toast('Result recorded in ' + cpKindName(c.kind));
+}
+
+function cpKindName(k) { return k === 'league' ? 'the league' : k === 'cup' ? 'the cup' : 'the tournament'; }
+
+/* ---------------- screens ---------------- */
+const _showScreenPrev = showScreen;
+showScreen = function (name) {
+  _showScreenPrev(name);
+  if (name === 'comp') renderComp();
+  if (name === 'compNew') renderCompNew();
+};
+SCREENS.comp = document.getElementById('scrComp');
+SCREENS.compNew = document.getElementById('scrCompNew');
+
+let CP_NEW = { mode: 'cup', kind: 'cup', size: 8, me: null };
+
+function cpOpenNew(mode) {
+  const me = APP.home;
+  const kind = mode === 'league' ? 'league' : (mode === 'tournament' ? 'groups' : 'cup');
+  const size = mode === 'international' ? 8 : (mode === 'tournament' ? 8 : (mode === 'custom' ? 4 : 8));
+  CP_NEW = { mode: mode, kind: kind, size: size, me: me };
+  showScreen('compNew');
+}
+
+function cpTeamPool(mode) {
+  const nationsOnly = mode === 'international';
+  const list = TEAMS.filter(t => nationsOnly ? t.cat === 'nation' : t.cat !== 'nation');
+  return list.length ? list : TEAMS.slice();
+}
+
+function renderCompNew() {
+  const sub = document.getElementById('cnSub'), body = document.getElementById('cnBody');
+  if (!sub || !body) return;
+  const N = CP_NEW;
+  sub.textContent = (N.mode === 'international' ? 'NATIONS ONLY' : N.mode === 'league' ? 'A FULL SEASON' : N.mode === 'custom' ? 'YOUR DRAW' : 'CLUBS') + ' \u00B7 everything is generated from the teams you pick';
+  const kinds = [['league', 'LEAGUE'], ['cup', 'KNOCKOUT CUP'], ['groups', 'GROUPS + KNOCKOUT']];
+  const sizes = [4, 8, 16];
+  const pool = cpTeamPool(N.mode);
+  let html = '<div class="cp-col">';
+  html += '<div class="cp-lbl">FORMAT</div>';
+  kinds.forEach(k => { html += '<span class="cp-chip' + (N.kind === k[0] ? ' on' : '') + '" data-kind="' + k[0] + '">' + k[1] + '</span>'; });
+  html += '<div class="cp-lbl" style="margin-top:6px">TEAMS</div>';
+  sizes.forEach(s => {
+    const ok = N.kind === 'groups' ? (s === 8 || s === 16) : s <= pool.length;
+    if (!ok) return;
+    html += '<span class="cp-chip' + (N.size === s ? ' on' : '') + '" data-size="' + s + '">' + s + '</span>';
+  });
+  html += '<div class="cp-lbl" style="margin-top:6px">YOUR CLUB</div>';
+  html += '<div style="max-height:88px;overflow:auto">';
+  pool.forEach(t => {
+    html += '<span class="cp-chip' + (N.me === t.id ? ' on' : '') + '" data-me="' + t.id + '" style="font-size:8.4px;padding:3px 7px">' + t.short + '</span>';
+  });
+  html += '</div></div>';
+  html += '<div class="cp-col" style="max-width:250px;font-size:9px;color:#a9c7ea;line-height:1.5">' +
+    '<div class="cp-lbl">WHAT YOU GET</div>' +
+    (N.kind === 'league'
+      ? 'A single round robin season: ' + (N.size * (N.size - 1) / 2) + ' fixtures, a live table, and every other match in your matchday simulated when you finish yours.'
+      : N.kind === 'cup'
+        ? 'A straight knockout: ' + cpRoundName(N.size) + ' through to the final. A level tie is settled on penalties.'
+        : 'Groups of four, top two go through, then a knockout bracket. Level knockout ties are settled on penalties.') +
+    '</div>';
+  body.innerHTML = html;
+  body.querySelectorAll('[data-kind]').forEach(el => el.onclick = () => { uiClick(); N.kind = el.dataset.kind; if (N.kind === 'groups' && N.size === 4) N.size = 8; renderCompNew(); });
+  body.querySelectorAll('[data-size]').forEach(el => el.onclick = () => { uiClick(); N.size = parseInt(el.dataset.size, 10); renderCompNew(); });
+  body.querySelectorAll('[data-me]').forEach(el => el.onclick = () => { uiClick(); N.me = el.dataset.me; renderCompNew(); });
+}
+
+document.getElementById('cnBack').onclick = () => { uiClick(); showScreen('modes'); };
+document.getElementById('cnCreate').onclick = () => {
+  uiClick();
+  const N = CP_NEW;
+  const me = N.me || APP.home;
+  APP.home = me;
+  const c = cpNewComp(N.kind, N.size, me, N.mode);
+  toast('Draw made: ' + cpKindName(c.kind));
+  showScreen('comp');
+};
+
+document.getElementById('cpBack').onclick = () => { uiClick(); showScreen('menu'); };
+document.getElementById('cpNew').onclick = () => { uiClick(); cpOpenNew(APP.mode || 'cup'); };
+document.getElementById('cpPlay').onclick = () => {
+  const c = APP.comps[APP.activeComp]; if (!c) return;
+  uiClick();
+  const nx = cpNextForUser(c);
+  if (nx) { cpPlay(c, nx); return; }
+  if (!c.champion) { cpSimRest(c, c.kind === 'league' ? 'league' : (c.stage === 'groups' ? 'groups' : 'cup'), cpCurrentR(c)); saveApp(); renderComp(); toast('Your club has no match left; the rest is simulated'); }
+};
+document.getElementById('cpSim').onclick = () => {
+  const c = APP.comps[APP.activeComp]; if (!c || c.champion) return;
+  uiClick();
+  cpSimRest(c, c.kind === 'league' ? 'league' : (c.stage === 'groups' ? 'groups' : 'cup'), cpCurrentR(c));
+  saveApp(); renderComp(); toast('Matchday simulated');
+};
+
+function cpCurrentR(c) {
+  if (c.kind === 'league') { const f = c.fixtures.find(x => !x.done); return f ? f.r : 0; }
+  if (c.kind === 'groups' && c.stage === 'groups') { const r = cpGroupNextR(c); return r < 0 ? 0 : r; }
+  return c.ri || 0;
+}
+
+function cpTieHtml(t, meId) {
+  const on = t.h === meId || t.a === meId;
+  const sc = (id, other) => {
+    if (!t.done) return '';
+    const w = t.winner === id ? ' w' : '';
+    return '<b class="' + w + '">' + (t.h === id ? t.hs : t.as) + '</b>';
+  };
+  const pen = t.done && t.pen ? ' <span style="color:#8fb6e8">pens</span>' : '';
+  return '<div class="cp-tie' + (on ? ' me' : '') + '">' +
+    '<div class="row"><span>' + (t.h ? cpShort(t.h) : 'TBD') + '</span>' + sc(t.h) + '</div>' +
+    '<div class="row"><span>' + (t.a ? cpShort(t.a) : 'TBD') + '</span>' + sc(t.a) + '</div>' +
+    (pen ? '<div class="row" style="font-size:7.6px">' + pen + '</div>' : '') + '</div>';
+}
+
+function cpTableHtml(ids, fixtures, meId, title) {
+  const tbl = cpTable(ids, fixtures);
+  let h = title ? '<div class="cp-lbl">' + title + '</div>' : '';
+  h += '<table class="cp-tbl"><tr><th>#</th><th>TEAM</th><th>P</th><th>W</th><th>D</th><th>L</th><th>GD</th><th>PTS</th></tr>';
+  tbl.forEach((r, i) => {
+    h += '<tr class="' + (r.id === meId ? 'me' : '') + '"><td>' + (i + 1) + '</td><td>' + cpShort(r.id) + '</td><td>' + r.p + '</td><td>' + r.w + '</td><td>' + r.d + '</td><td>' + r.l + '</td><td>' + (r.gf - r.ga) + '</td><td><b>' + r.pts + '</b></td></tr>';
+  });
+  return h + '</table>';
+}
+
+function renderComp() {
+  const c = APP.comps[APP.activeComp];
+  const title = document.getElementById('cpTitle'), sub = document.getElementById('cpSub'), body = document.getElementById('cpBody');
+  if (!title || !body) return;
+  if (!c) {
+    title.textContent = 'COMPETITION';
+    sub.textContent = 'No competition yet';
+    body.innerHTML = '<div class="cp-col" style="color:#a9c7ea;font-size:10px">Pick a competition mode from GAME MODES and a draw is generated from the teams you choose.</div>';
+    return;
+  }
+  const me = c.me;
+  title.textContent = c.kind === 'league' ? 'LEAGUE SEASON' : c.kind === 'cup' ? 'KNOCKOUT CUP' : 'TOURNAMENT';
+  sub.textContent = cpName(me) + ' \u00B7 ' + c.size + ' teams \u00B7 ' + (c.champion ? 'FINISHED' : c.kind === 'league' ? 'MATCHDAY ' + (cpCurrentR(c) + 1) : c.stage === 'groups' ? 'GROUP STAGE' : (c.rounds[c.ri] ? c.rounds[c.ri].name : 'DONE'));
+
+  if (c.champion) {
+    body.innerHTML = '<div class="cp-champ"><div style="font-size:26px">\uD83C\uDFC6</div><div>' + cpName(c.champion) + '</div><div style="font-size:9px;color:#a9c7ea;letter-spacing:.6px">' + (c.champion === me ? 'YOUR CLUB WON IT' : 'WINNER') + '</div></div>';
+    return;
+  }
+
+  if (c.kind === 'league') {
+    const r = cpCurrentR(c);
+    let h = '<div class="cp-col" style="flex:1.15">' + cpTableHtml(c.teamIds, c.fixtures, me, 'TABLE') + '</div>';
+    h += '<div class="cp-col"><div class="cp-lbl">MATCHDAY ' + (r + 1) + '</div>';
+    c.fixtures.filter(f => f.r === r).forEach(f => {
+      const on = f.h === me || f.a === me;
+      const score = f.done ? f.hs + ' - ' + f.as : 'v';
+      h += '<div class="cp-fx' + (on ? ' me' : '') + '"><span>' + cpShort(f.h) + '</span><span>' + score + '</span><span>' + cpShort(f.a) + '</span></div>';
+    });
+    body.innerHTML = h + '</div>';
+    return;
+  }
+
+  if (c.kind === 'groups' && c.stage === 'groups') {
+    const r = cpGroupNextR(c);
+    let h = '';
+    c.groups.forEach(g => {
+      h += '<div class="cp-col">' + cpTableHtml(g.teamIds, g.fixtures, me, g.name) + '</div>';
+    });
+    if (r >= 0) {
+      h += '<div class="cp-col"><div class="cp-lbl">MATCHDAY ' + (r + 1) + '</div>';
+      c.groups.forEach(g => g.fixtures.filter(f => f.r === r).forEach(f => {
+        const on = f.h === me || f.a === me;
+        const score = f.done ? f.hs + ' - ' + f.as : 'v';
+        h += '<div class="cp-fx' + (on ? ' me' : '') + '"><span>' + cpShort(f.h) + '</span><span>' + score + '</span><span>' + cpShort(f.a) + '</span></div>';
+      }));
+      h += '</div>';
+    }
+    body.innerHTML = h;
+    return;
+  }
+
+  /* knockout bracket */
+  let h = '';
+  c.rounds.forEach((rd, i) => {
+    if (!rd.ties.length || (i > c.ri)) { if (i > c.ri + 1) return; }
+    h += '<div class="cp-round"><div class="cp-rn">' + rd.name + '</div>';
+    rd.ties.forEach(t => { h += cpTieHtml(t, me); });
+    h += '</div>';
+  });
+  body.innerHTML = h;
+}
+
+if (APP.activeComp && APP.comps[APP.activeComp] && APP.comps[APP.activeComp].champion === null) {
+  /* a saved competition survives a reload */
+  console.log('[fb] competition resumed:', APP.activeComp);
+}
