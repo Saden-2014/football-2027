@@ -1163,6 +1163,8 @@ const match = {
   so: null,               // penalty shootout state
   soWinner: null,         // 1 or -1 once the shootout is decided
   goals: [],              // { team, name, clock } for the scorers list
+  clips: [],              // recorded goal clips, oldest first, for the highlights reel
+  replayClip: null, replayDelay: 0, replayCap: '',
   stats: { shotsH: 0, shotsA: 0, foulsH: 0, foulsA: 0, cardsH: 0, cardsA: 0, possH: 0, possA: 0 }
 };
 
@@ -2167,6 +2169,17 @@ function scoreGoal(team) {
   match.restartTimer = 3.2;
   match.celebrating = true;
   match.kickoffTeam = team === 1 ? -1 : 1;
+  /* the clip of what just happened: kept for the replay and the highlights reel */
+  const clip = goalClip();
+  if (clip) {
+    match.replayClip = clip;
+    match.replayDelay = 1.7;
+    match.replayCap = (scorer ? scorer.name.toUpperCase() + '  ' : '') +
+      teamName(1) + ' ' + match.scoreHome + ' - ' + match.scoreAway + ' ' + teamName(-1);
+    match.clips.push({ frames: clip, name: scorer ? scorer.name : 'GOAL',
+      clock: Math.round(match.clock), score: match.scoreHome + '-' + match.scoreAway });
+    while (match.clips.length > REPLAY.maxClips) match.clips.shift();
+  }
   ball.owner = null; ball.vel.set(0, 0, 0);
 }
 
@@ -3341,7 +3354,17 @@ function updateControlled(dt) {
    match update
    --------------------------------------------------------- */
 function updateMatch(dt) {
+  if (replay) { updateReplay(dt); return; }
   updateMode(dt);
+  if (match.replayDelay > 0) {
+    match.replayDelay -= dt;
+    if (match.replayDelay <= 0) {
+      const frames = match.replayClip;
+      match.replayClip = null;
+      startReplay(frames, 'REPLAY', match.replayCap);
+      if (replay) return;
+    }
+  }
   if (match.phase === 'kickoff') {
     match.restartTimer -= dt;
     if (match.celebrating) {
@@ -3497,6 +3520,10 @@ function updateMatch(dt) {
     else outOfPlay();
   }
 
+  /* the ring buffer the replay is built from: twenty snapshots a second reads
+     as motion at the speed the replay runs */
+  recAcc += dt;
+  if (recAcc >= 1 / REPLAY.hz) { recAcc = 0; pushFrame(); }
 }
 
 /* ---------------------------------------------------------
@@ -3537,6 +3564,7 @@ function camClampToPitch(v) {
 }
 
 function updateCamera(dt) {
+  if (replay) { updateReplayCamera(dt); return; }
   if (app.screen === 'menu' || app.screen === 'intro') { cinematicCamera(dt); return; }
   const aspect = window.innerWidth / window.innerHeight;
   const portrait = aspect < 0.95;
@@ -3652,6 +3680,174 @@ function updateCamera(dt) {
 }
 
 /* ---------------------------------------------------------
+   replays and highlights
+   ---------------------------------------------------------
+   A goal is replayed from the last few seconds of real play. The sim is not
+   re-run: twenty times a second the transforms of the players and the ball are
+   copied into a ring buffer, and a clip is played back by writing them straight
+   back onto the same objects. So the replay is exactly what happened, however
+   the limbs were posed at the time, and it costs no physics. */
+const REPLAY = {
+  hz: 20,          // snapshots a second
+  back: 4.2,       // seconds of build-up a goal clip keeps
+  speed: 0.55,     // played back slower than real time
+  hold: 0.9,       // a beat on the last frame
+  maxClips: 8      // goals kept for the highlights reel
+};
+let recBuf = [], recAcc = 0, replay = null, reel = null, rpInit = false;
+const rpCamS = new THREE.Vector3(), rpLookS = new THREE.Vector3();
+const rpCamT = new THREE.Vector3(), rpLookT = new THREE.Vector3();
+const elReplay = document.getElementById('replay');
+const elReplayLabel = document.getElementById('replaylabel');
+const elReplayCap = document.getElementById('replaycap');
+
+/* the nodes worth recording: the body groups that the pose code rotates.
+   Meshes inside them are static, so they ride along for free. */
+function recActor(p) {
+  let a = p.__rec;
+  if (!a || a.mesh !== p.mesh) {
+    const nodes = [];
+    p.mesh.traverse(o => { if (o === p.mesh || o.isGroup) nodes.push(o); });
+    a = p.__rec = { mesh: p.mesh, nodes: nodes };
+  }
+  return a;
+}
+
+function snapFrame() {
+  const f = { a: [], b: [ball.pos.x, ball.pos.y, ball.pos.z,
+    ballMesh.rotation.x, ballMesh.rotation.y, ballMesh.rotation.z] };
+  const cast = players.concat([referee]);
+  for (const p of cast) {
+    if (!p.mesh) continue;
+    const r = recActor(p);
+    const d = new Float32Array(r.nodes.length * 7);
+    let i = 0;
+    for (const n of r.nodes) {
+      d[i++] = n.position.x; d[i++] = n.position.y; d[i++] = n.position.z;
+      d[i++] = n.quaternion.x; d[i++] = n.quaternion.y; d[i++] = n.quaternion.z; d[i++] = n.quaternion.w;
+    }
+    f.a.push({ p: p, r: r, vis: p.mesh.visible, d: d });
+  }
+  return f;
+}
+
+function pushFrame() {
+  recBuf.push(snapFrame());
+  const cap = Math.round(REPLAY.back * REPLAY.hz);
+  while (recBuf.length > cap) recBuf.shift();
+}
+
+function goalClip() {
+  const want = Math.round(REPLAY.back * REPLAY.hz);
+  return recBuf.length >= 12 ? recBuf.slice(-want) : null;
+}
+
+function applyFrame(f) {
+  for (const e of f.a) {
+    if (e.p.mesh !== e.r.mesh) continue;        // he was substituted since the clip
+    e.p.mesh.visible = e.vis;
+    let i = 0;
+    for (const n of e.r.nodes) {
+      n.position.set(e.d[i], e.d[i + 1], e.d[i + 2]);
+      n.quaternion.set(e.d[i + 3], e.d[i + 4], e.d[i + 5], e.d[i + 6]);
+      i += 7;
+    }
+    if (e.p.shadow) e.p.shadow.position.set(e.r.nodes[0].position.x, 0.02, e.r.nodes[0].position.z);
+  }
+  ball.pos.set(f.b[0], f.b[1], f.b[2]);
+  ballMesh.position.copy(ball.pos);
+  ballMesh.rotation.set(f.b[3], f.b[4], f.b[5]);
+  if (ballShadow) {
+    const h = Math.max(0, ball.pos.y - BALL_R);
+    ballShadow.position.set(ball.pos.x, 0.015, ball.pos.z);
+    ballShadow.scale.setScalar(0.7 + h * 0.22);
+    ballShadow.material.opacity = Math.max(0.18, 0.8 - h * 0.3);
+  }
+}
+
+function replayBadge(on, label, cap) {
+  document.body.classList.toggle('replaying', !!on);
+  if (elReplayLabel && label) elReplayLabel.textContent = label;
+  if (elReplay) elReplay.classList.toggle('show', !!on);
+  if (elReplayCap) {
+    if (cap !== undefined) elReplayCap.textContent = cap || '';
+    elReplayCap.classList.toggle('show', !!on && !!cap);
+  }
+}
+
+function startReplay(frames, label, cap, onDone) {
+  if (!frames || frames.length < 8) { if (onDone) onDone(); return; }
+  replay = { frames: frames, i: 0, acc: 0, hold: 0, done: onDone || null, idle: false };
+  ringMesh.visible = false;
+  rpInit = false;
+  replayBadge(true, label || 'REPLAY', cap);
+  applyFrame(frames[0]);
+}
+
+function endReplay() {
+  const cb = replay && replay.done;
+  replay = null;
+  ringMesh.visible = true;
+  replayBadge(false);
+  camBlendT = 0.9;
+  if (cb) cb();
+}
+
+function updateReplay(dt) {
+  const last = replay.frames.length - 1;
+  replay.acc += dt * REPLAY.speed * REPLAY.hz;
+  while (replay.acc >= 1 && replay.i < last) { replay.acc -= 1; replay.i++; }
+  applyFrame(replay.frames[replay.i]);
+  if (!anyInput()) replay.idle = true;
+  if (replay.i >= last) {
+    replay.hold += dt;
+    if (replay.hold >= REPLAY.hold) endReplay();
+  } else if (replay.idle && replay.i > 6 && anyInput()) {
+    endReplay();                                 // a tap skips to the kick off
+  }
+}
+
+/* the replay angle: low behind the ball, looking at the goal it is heading for */
+function updateReplayCamera(dt) {
+  const bx = ball.pos.x, bz = ball.pos.z;
+  const dir = Math.sign(bx) || 1;
+  rpCamT.set(bx - dir * 9.5, 4.6, THREE.MathUtils.clamp(bz + 11.5, -HW + 5, HW - 5));
+  camClampToPitch(rpCamT);
+  rpLookT.set(bx + dir * 1.6, 1.05, bz * 0.72);
+  if (!rpInit) { rpCamS.copy(rpCamT); rpLookS.copy(rpLookT); rpInit = true; }
+  const k = 1 - Math.pow(0.0015, dt);
+  rpCamS.lerp(rpCamT, k); rpLookS.lerp(rpLookT, k);
+  camera.position.copy(rpCamS);
+  camera.lookAt(rpLookS);
+  sun.position.set(rpCamS.x + 40, 70, 40);
+  sunTarget.position.set(bx, 0, bz);
+}
+
+/* the highlights reel: every goal of the match, back to back, off the full time card */
+function playHighlights() {
+  const list = match.clips.filter(c => c.frames && c.frames.length >= 8);
+  if (!list.length) return;
+  uiClick();
+  close(document.getElementById('ovFull'));
+  match.paused = false;
+  reel = { list: list, i: 0 };
+  stepHighlights();
+}
+
+function stepHighlights() {
+  if (!reel) return;
+  if (reel.i >= reel.list.length) {
+    reel = null;
+    open(document.getElementById('ovFull'));
+    return;
+  }
+  const c = reel.list[reel.i];
+  startReplay(c.frames, 'HIGHLIGHTS ' + (reel.i + 1) + '/' + reel.list.length,
+    (c.name || 'GOAL') + '   ' + mmss(c.clock) + '   ' + c.score,
+    () => { if (reel) { reel.i++; stepHighlights(); } });
+}
+
+/* ---------------------------------------------------------
    HUD frame
    --------------------------------------------------------- */
 let miniTimer = 0, fpsAcc = 0, fpsFrames = 0, crowdTimer = 0;
@@ -3721,6 +3917,7 @@ document.getElementById('btnPause').onclick = togglePause;
 document.getElementById('btnResume').onclick = () => { match.paused = false; ovPause.classList.remove('show'); sfx.ambient(0.2, 0.5); };
 document.getElementById('btnRestart1').onclick = () => restartMatch();
 document.getElementById('btnRestart2').onclick = () => restartMatch();
+document.getElementById('btnHighlights').onclick = () => playHighlights();
 document.getElementById('btnSecond').onclick = () => {
   document.getElementById('ovHalf').classList.remove('show');
   startSecondHalf();
@@ -3805,6 +4002,9 @@ function restartMatch() {
   applyMatchContext();
   for (const p of players) { p.off = false; p.yellows = 0; if (p.mesh) p.mesh.visible = true; }
   restart = null;
+  match.clips = []; match.replayClip = null; match.replayDelay = 0;
+  reel = null;
+  if (replay) { replay = null; ringMesh.visible = true; replayBadge(false); }
   match.scoreHome = 0; match.scoreAway = 0;
   match.clock = 0; match.half = 1; match.paused = false;
   match.phase = 'kickoff'; match.restartTimer = 1.8;
@@ -5389,6 +5589,8 @@ function doFullTime() {
   const fl = document.getElementById('fullLine');
   if (fl) fl.textContent = line;
   document.getElementById('ovFull').classList.add('show');
+  const bh = document.getElementById('btnHighlights');
+  if (bh) bh.style.display = match.clips.length ? '' : 'none';
   soShow(false);
   compOnFullTime(match.scoreHome, match.scoreAway, match.soWinner);
   sfx.whistle(true);
