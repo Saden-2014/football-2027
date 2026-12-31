@@ -1089,9 +1089,26 @@ function shoot(p, mul) {
   if (p === controlled) showHint('Nice shot!', 900);
 }
 
+/* how crowded the lane between two points is: 0 is clear, bigger is worse */
+function laneRisk(from, to) {
+  const dx = to.x - from.x, dz = to.z - from.z;
+  const len2 = dx * dx + dz * dz || 1;
+  let worst = 0;
+  for (const o of players) {
+    if (o.off || o.down > 0) continue;
+    const t = ((o.pos.x - from.x) * dx + (o.pos.z - from.z) * dz) / len2;
+    if (t < 0.06 || t > 0.96) continue;
+    const px = from.x + dx * t, pz = from.z + dz * t;
+    const d = Math.hypot(o.pos.x - px, o.pos.z - pz);
+    if (d < 2.2) worst += (2.2 - d);
+  }
+  return worst;
+}
+
 function pass(p, forward, mul) {
   if (ball.owner !== p) return;
   let best = null, bestScore = -1e9;
+  const press = Math.min(...players.filter(o => o.team !== p.team).map(o => o.pos.distanceTo(p.pos)), 30);
   for (const q of players) {
     if (q.team !== p.team || q === p || q.off) continue;
     const d = q.pos.distanceTo(p.pos);
@@ -1099,15 +1116,31 @@ function pass(p, forward, mul) {
     const fwd = (q.pos.x - p.pos.x) * side(p.team);
     const open = Math.min(...players.filter(o => o.team !== p.team)
       .map(o => o.pos.distanceTo(q.pos)), 30);
-    let s = open * 0.9 + fwd * (forward ? 0.85 : 0.35) - Math.abs(q.pos.z - p.pos.z) * 0.15;
+    const lane = laneRisk(p.pos, q.pos);          // a man in the lane makes it a bad pass
+    let s = open * 0.9 + fwd * (forward ? 0.85 : 0.35) - Math.abs(q.pos.z - p.pos.z) * 0.15 - lane * 7;
+    // under pressure he looks for the safe ball, in space he looks forward
+    if (press < 3.2) s += open * 0.5 - lane * 5;
     if (forward && fwd < -3) s -= 25;
     if (s > bestScore) { bestScore = s; best = q; }
   }
   if (!best) { kickInDirection(p.facing, 13, 0.9, p); return; }
   pendingOffside = isOffside(p, best) ? { player: best, team: p.team, t: 3.0 } : null;
   offsideExempt = false;
-  const lead = best.vel.clone().multiplyScalar(forward ? 0.34 : 0.2);
-  const tgt = best.pos.clone().add(lead);
+  let tgt;
+  if (forward) {
+    // play it into the space ahead of him, and only if that space is real
+    const dir = side(p.team);
+    const speed = Math.hypot(best.vel.x, best.vel.z);
+    const reach = 6 + Math.min(9, speed * 1.1);
+    const cand = new THREE.Vector3(
+      THREE.MathUtils.clamp(best.pos.x + dir * reach, -HL + 2, HL - 2), 0,
+      THREE.MathUtils.clamp(best.pos.z + best.vel.z * 0.5, -HW + 2, HW - 2)
+    );
+    const crowded = Math.min(...players.filter(o => o.team !== p.team).map(o => o.pos.distanceTo(cand)), 30);
+    tgt = crowded > 2.6 ? cand : best.pos.clone().add(best.vel.clone().multiplyScalar(0.25));
+  } else {
+    tgt = best.pos.clone().add(best.vel.clone().multiplyScalar(0.2));
+  }
   const d = tgt.distanceTo(ball.pos);
   // weight the pass so it arrives with pace instead of dying short
   const pw = THREE.MathUtils.clamp(Math.sqrt(2 * ROLL_DECEL * d) * 1.18, 8, 28) * (mul || 1);
