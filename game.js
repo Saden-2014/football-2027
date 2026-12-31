@@ -1189,8 +1189,8 @@ function steerTo(p, x, z, speedMul, dt) {
   const d = Math.hypot(dx, dz);
   if (d < 0.4) { p.vel.multiplyScalar(1 - Math.min(1, dt * 6)); return; }
   const sp = p.speed * speedMul * (0.65 + 0.35 * p.stamina);
-  p.vel.x += ((dx / d) * sp - p.vel.x) * Math.min(1, dt * 7);
-  p.vel.z += ((dz / d) * sp - p.vel.z) * Math.min(1, dt * 7);
+  p.vel.x += ((dx / d) * sp - p.vel.x) * Math.min(1, dt * 5.5);
+  p.vel.z += ((dz / d) * sp - p.vel.z) * Math.min(1, dt * 5.5);
 }
 
 /* ---------------------------------------------------------
@@ -1204,7 +1204,17 @@ function integrate(p, dt) {
   p.pos.z = THREE.MathUtils.clamp(p.pos.z, -HW + 0.6, HW - 0.6);
 
   const sp = Math.hypot(p.vel.x, p.vel.z);
-  if (sp > 0.35) p.facing.set(p.vel.x / sp, 0, p.vel.z / sp);
+  if (sp > 0.35) {
+    // he turns through an arc rather than snapping to a new direction
+    const want = Math.atan2(p.vel.x, p.vel.z);
+    const have = Math.atan2(p.facing.x, p.facing.z);
+    let d = want - have;
+    while (d > Math.PI) d -= Math.PI * 2;
+    while (d < -Math.PI) d += Math.PI * 2;
+    const maxTurn = (p.role === 'GK' ? 6 : 9) * dt;
+    const yaw = have + THREE.MathUtils.clamp(d, -maxTurn, maxTurn);
+    p.facing.set(Math.sin(yaw), 0, Math.cos(yaw));
+  }
 
   animatePlayer(p, dt);
 }
@@ -2343,13 +2353,22 @@ function updateControlled(dt) {
   }
 
   const sprinting = (input.sprint || keys[' ']) && (mx || mz) && controlled.stamina > 0.06;
-  const sp = controlled.speed * (sprinting ? 1.42 : 1) * (0.7 + 0.3 * controlled.stamina);
+  let sp = controlled.speed * (sprinting ? 1.42 : 1) * (0.7 + 0.3 * controlled.stamina);
 
   if (mx || mz) {
-    controlled.vel.x += (mx * sp - controlled.vel.x) * Math.min(1, dt * 9);
-    controlled.vel.z += (mz * sp - controlled.vel.z) * Math.min(1, dt * 9);
+    // he shifts his weight: the sharp the turn, the more speed he gives up
+    const want = Math.atan2(mx, mz);
+    const have = Math.atan2(controlled.facing.x, controlled.facing.z);
+    let turn = want - have;
+    while (turn > Math.PI) turn -= Math.PI * 2;
+    while (turn < -Math.PI) turn += Math.PI * 2;
+    sp *= 1 - 0.30 * Math.min(1, Math.abs(turn) / Math.PI);
+    const accel = (mx * sp - controlled.vel.x) * Math.min(1, dt * 5.2);
+    controlled.vel.x += accel;
+    controlled.vel.z += (mz * sp - controlled.vel.z) * Math.min(1, dt * 5.2);
   } else {
-    controlled.vel.multiplyScalar(Math.max(0, 1 - dt * 8));
+    // braking is quicker than getting going
+    controlled.vel.multiplyScalar(Math.max(0, 1 - dt * 9.5));
   }
   controlled.stamina = THREE.MathUtils.clamp(controlled.stamina + (sprinting ? -dt * 0.09 : dt * 0.045), 0, 1);
 }
@@ -2483,20 +2502,21 @@ let camMode = 'follow';
 const camPos = new THREE.Vector3(0, 34, 62);
 const camLook = new THREE.Vector3(0, 0, 0);
 
+const _camT = new THREE.Vector3(), _camL = new THREE.Vector3();
 function updateCamera(dt) {
   if (app.screen === 'menu' || app.screen === 'intro') { cinematicCamera(dt); return; }
   const aspect = window.innerWidth / window.innerHeight;
   const portrait = aspect < 0.95;
   const wantFov = portrait ? 62 : 48;
   if (Math.abs(camera.fov - wantFov) > 0.01) { camera.fov = wantFov; camera.updateProjectionMatrix(); }
-  let target, look;
+  let target = _camT, look = _camL;
 
   if (match.goalCam > 0 && match.goalScorer) {
     // short cinematic beat on the scorer, then back to the match camera
     const s = match.goalScorer;
     const a = match.goalCam * 1.7;
-    target = new THREE.Vector3(s.pos.x + Math.cos(a) * 11, 6.5, s.pos.z + Math.sin(a) * 11);
-    look = new THREE.Vector3(s.pos.x, 1.4, s.pos.z);
+    target.set(s.pos.x + Math.cos(a) * 11, 6.5, s.pos.z + Math.sin(a) * 11);
+    look.set(s.pos.x, 1.4, s.pos.z);
     const kk = 1 - Math.pow(0.01, dt);
     camPos.lerp(target, kk); camLook.lerp(look, kk);
     camera.position.copy(camPos);
@@ -2507,8 +2527,8 @@ function updateCamera(dt) {
   if (camMode === 'broadcast') {
     // side-on, the way a match is filmed
     const bx = THREE.MathUtils.clamp(ball.pos.x * 0.55 + controlled.pos.x * 0.45, -HL + 10, HL - 10);
-    target = new THREE.Vector3(bx, portrait ? 34 : 26, HW + (portrait ? 16 : 8));
-    look = new THREE.Vector3(bx, 1.2, THREE.MathUtils.clamp(ball.pos.z * 0.25, -12, 12));
+    target.set(bx, portrait ? 34 : 26, HW + (portrait ? 16 : 8));
+    look.set(bx, 1.2, THREE.MathUtils.clamp(ball.pos.z * 0.25, -12, 12));
     const kb = 1 - Math.pow(0.01, dt);
     camPos.lerp(target, kb); camLook.lerp(look, kb);
     camera.position.copy(camPos);
@@ -2520,8 +2540,8 @@ function updateCamera(dt) {
 
   if (camMode === 'wide') {
     // high wide shot from inside the ground, whole pitch in frame
-    target = new THREE.Vector3(0, portrait ? 118 : 68, portrait ? 30 : 26);
-    look = new THREE.Vector3(0, 0, 0);
+    target.set(0, portrait ? 118 : 68, portrait ? 30 : 26);
+    look.set(0, 0, 0);
   } else {
     // follow the player under control: high, close behind him, the way a phone
     // football game frames the man on the ball
@@ -2533,8 +2553,8 @@ function updateCamera(dt) {
     const back = portrait ? 19 : (desk ? 14.5 : 15.5);
     const high = portrait ? 23 : (desk ? 15.5 : 16.5);
     const camX = THREE.MathUtils.clamp(ax - dir * back + p.vel.x * 0.10, -HL - 6, HL + 6);
-    target = new THREE.Vector3(camX, high, az * 0.72 + 3.5);
-    look = new THREE.Vector3(
+    target.set(camX, high, az * 0.72 + 3.5);
+    look.set(
       THREE.MathUtils.clamp(ax + dir * 10 + p.vel.x * 0.18, -HL + 1, HL - 1),
       0.7,
       az * 0.82
@@ -2553,8 +2573,14 @@ function updateCamera(dt) {
    HUD frame
    --------------------------------------------------------- */
 let miniTimer = 0, fpsAcc = 0, fpsFrames = 0, crowdTimer = 0;
+let hudT = 0, lastClock = '';
 function updateHud(dt) {
-  elClock.textContent = clockText();
+  hudT += dt;
+  if (hudT > 0.2) {
+    hudT = 0;
+    const c = clockText();
+    if (c !== lastClock) { lastClock = c; elClock.textContent = c; }
+  }
   ringMesh.position.set(controlled.pos.x, 0.045, controlled.pos.z);
   ringMesh.material.opacity = 0.55 + 0.35 * Math.abs(Math.sin(performance.now() * 0.004));
   elStam.style.width = Math.round(controlled.stamina * 100) + '%';
@@ -2722,16 +2748,24 @@ window.addEventListener('pointerdown', () => sfx.resume(), { once: true });
 let last = performance.now();
 let started = false;
 
+const perf = { logic: 0, draw: 0, fps: 0, frames: 0, lastT: 0 };
 function animate(now) {
   requestAnimationFrame(animate);
   const dt = Math.min(0.05, (now - last) / 1000);
   last = now;
   if (app.screen === 'menu') menuT += dt;
   if (app.screen === 'intro') { app.introT += dt; if (app.introT >= INTRO_TOTAL) startMatch(); }
+  const t0 = performance.now();
   if (!match.paused) updateMatch(dt);
   updateCamera(dt);
   updateHud(dt);
+  const t1 = performance.now();
   renderer.render(scene, camera);
+  const t2 = performance.now();
+  perf.logic = perf.logic * 0.9 + (t1 - t0) * 0.1;
+  perf.draw = perf.draw * 0.9 + (t2 - t1) * 0.1;
+  perf.frames++;
+  if (t2 - perf.lastT > 1000) { perf.fps = perf.frames * 1000 / (t2 - perf.lastT); perf.frames = 0; perf.lastT = t2; }
 }
 
 /* boot */
@@ -2904,7 +2938,7 @@ window.__fb = {
   startMatch, startIntro, goMenu,
   pass, shoot, clearBall, giveBall, doTackle, hardTackle, switchPlayer, updateMode,
   bookPlayer, sendOff, beginRestart, isOffside, placeWall, statsHtml,
-  get pendingOffside() { return pendingOffside; }, rainbowFlick, doTackle, hardTackle,
+  get pendingOffside() { return pendingOffside; }, rainbowFlick, doTackle, hardTackle, get perf() { return perf; },
   get restart() { return restart; },
   get uiMode() { return uiMode; },
   get controlled() { return controlled; }
