@@ -3884,6 +3884,12 @@ openApp();
 
 /* the shortcut cards under the menu are honestly marked as not built yet */
 document.querySelectorAll('#scrMenu [data-soon]').forEach(el => {
+  const live = el.dataset.soon === 'TOURNAMENTS' || el.dataset.soon === 'LEAGUES';
+  if (live) {
+    el.classList.remove('soon');
+    el.onclick = () => { uiClick(); showScreen('modes'); };
+    return;
+  }
   el.onclick = () => { uiClick(); toast(el.dataset.soon + ' opens in the next phase'); };
 });
 
@@ -3976,6 +3982,8 @@ function cpNewComp(kind, size, meId, mode) {
   const nationsOnly = mode === 'international';
   let pool = TEAMS.filter(t => nationsOnly ? t.cat === 'nation' : t.cat !== 'nation').map(t => t.id);
   if (pool.length < size) pool = TEAMS.map(t => t.id);
+  /* your club cannot enter a nations-only field: take the first eligible side */
+  if (pool.indexOf(meId) < 0 && pool.length) meId = pool[0];
   const others = cpShuffle(pool.filter(id => id !== meId));
   const ids = cpShuffle([meId].concat(others.slice(0, size - 1)));
   const c = { id: 'c' + Date.now().toString(36), kind: kind, mode: mode || kind, me: meId, size: ids.length, teamIds: ids, champion: null, created: Date.now() };
@@ -4052,6 +4060,10 @@ function cpAdvance(c) {
     if (c.fixtures.every(f => f.done)) c.champion = cpTable(c.teamIds, c.fixtures)[0].id;
     return;
   }
+  /* during the group stage there is no bracket yet: advancing it here used to
+     throw on a null c.rounds, which is why the first SIMULATE press did nothing */
+  if (c.kind === 'groups' && c.stage === 'groups') return;
+  if (!c.rounds) return;
   const r = c.rounds[c.ri];
   if (!r || r.ties.some(t => !t.done)) return;
   if (c.ri === c.rounds.length - 1) { c.champion = r.ties[0].winner; return; }
@@ -4114,7 +4126,9 @@ function cpOpenNew(mode) {
   const me = APP.home;
   const kind = mode === 'league' ? 'league' : (mode === 'tournament' ? 'groups' : 'cup');
   const size = mode === 'international' ? 8 : (mode === 'tournament' ? 8 : (mode === 'custom' ? 4 : 8));
-  CP_NEW = { mode: mode, kind: kind, size: size, me: me };
+  const eligible = cpTeamPool(mode).map(t => t.id);
+  const pick = eligible.indexOf(me) >= 0 ? me : eligible[0];
+  CP_NEW = { mode: mode, kind: kind, size: size, me: pick };
   showScreen('compNew');
 }
 
@@ -4184,8 +4198,13 @@ document.getElementById('cpPlay').onclick = () => {
 document.getElementById('cpSim').onclick = () => {
   const c = APP.comps[APP.activeComp]; if (!c || c.champion) return;
   uiClick();
-  cpSimRest(c, c.kind === 'league' ? 'league' : (c.stage === 'groups' ? 'groups' : 'cup'), cpCurrentR(c));
-  saveApp(); renderComp(); toast('Matchday simulated');
+  const where = c.kind === 'league' ? 'league' : (c.stage === 'groups' ? 'groups' : 'cup');
+  const r = cpCurrentR(c);
+  cpSimRest(c, where, r);
+  saveApp(); renderComp();
+  if (where === 'groups' && c.stage === 'groups') toast('Matchday ' + (r + 1) + ' played, tables updated');
+  else if (where === 'groups') toast('Group stage complete: the bracket is drawn');
+  else toast(where === 'league' ? 'Matchday ' + (r + 1) + ' played' : 'Round simulated');
 };
 
 function cpCurrentR(c) {
