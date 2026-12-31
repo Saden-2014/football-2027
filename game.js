@@ -1154,6 +1154,8 @@ const match = {
   lastTouchTeam: 1,
   goalFlash: 0,
   goalCam: 0,
+  saveCam: 0,        // the push-in on the keeper after a save
+  saveGk: null,
   goalScorer: null,
   crowdSurge: 0,
   knockout: false,        // a knockout tie can go to extra time and penalties
@@ -1653,18 +1655,26 @@ function animatePlayer(p, dt) {
     return;
   }
   if (p.dive > 0) {
-    // goalkeeper going full stretch
+    /* a real dive: he launches, leaves the ground, both arms go for the ball and
+       the legs trail. Which way he tips depends on which goal he is facing, so the
+       lean is worked out from his own yaw instead of being a fixed sign. */
     p.dive = Math.max(0, p.dive - dt);
-    const k = Math.min(1, (0.75 - p.dive) * 5);
+    const k = Math.min(1, (0.7 - p.dive) / 0.7);          // 0 at the launch, 1 at full stretch
+    const air = Math.sin(Math.min(1, k * 1.15) * Math.PI); // up, then down
     mesh.rotation.y = yaw;
-    const dAng = 1.25 * k;
-    mesh.rotation.z = -p.diveDir * dAng;
     mesh.rotation.x = 0;
-    mesh.position.y = Math.min(0, (0.16 - 0.90 * Math.cos(dAng)) * k);
-    p.armL.rotation.z = -1.3 * k; p.armR.rotation.z = 1.3 * k;
-    p.armL.rotation.x = 0; p.armR.rotation.x = 0;
-    p.legL.rotation.x = 0.2 * k; p.legR.rotation.x = -0.2 * k;
-    p.kneeL.rotation.x = 0.3 * k; p.kneeR.rotation.x = 0.3 * k;
+    const lean = (-Math.sin(yaw) * p.diveDir) > 0 ? -1 : 1;
+    const dAng = 1.38 * Math.min(1, k * 1.7);
+    mesh.rotation.z = lean * dAng;
+    mesh.position.y = Math.max(-0.12, 0.62 * air - 0.30 * k);
+    const lead = p.diveDir;   // the arm on the side he is going to reaches furthest
+    p.armL.rotation.x = -0.45 * k;
+    p.armR.rotation.x = -0.45 * k;
+    p.armL.rotation.z = -0.20 - (lead < 0 ? 1.45 : 0.55) * k;
+    p.armR.rotation.z = 0.20 + (lead > 0 ? 1.45 : 0.55) * k;
+    p.elbowL.rotation.x = -0.12; p.elbowR.rotation.x = -0.12;
+    p.legL.rotation.x = -0.30 * k; p.legR.rotation.x = 0.55 * k;
+    p.kneeL.rotation.x = 0.85 * k; p.kneeR.rotation.x = 0.30 * k;
     return;
   }
   if (p.flickT > 0) {
@@ -1773,6 +1783,19 @@ function animatePlayer(p, dt) {
     ease(p.armL.rotation, 'z', -0.2, 14, dt);
     ease(p.armR.rotation, 'z', 0.2, 14, dt);
     mesh.position.y = 0;
+  } else if (p.role === 'GK' && ball.owner === p && p.holdTimer > 0) {
+    // holding the ball: both hands up in front of the chest
+    ease(p.armL.rotation, 'x', -1.30, 10, dt);
+    ease(p.armR.rotation, 'x', -1.30, 10, dt);
+    ease(p.armL.rotation, 'z', -0.30, 10, dt);
+    ease(p.armR.rotation, 'z', 0.30, 10, dt);
+    ease(p.elbowL.rotation, 'x', -1.25, 10, dt);
+    ease(p.elbowR.rotation, 'x', -1.25, 10, dt);
+    ease(p.legL.rotation, 'x', -0.10, 10, dt);
+    ease(p.legR.rotation, 'x', 0.10, 10, dt);
+    ease(p.kneeL.rotation, 'x', 0.30, 10, dt);
+    ease(p.kneeR.rotation, 'x', 0.28, 10, dt);
+    mesh.position.y = 0;
   } else if (ready) {
     ease(p.legL.rotation, 'x', -0.32, 9, dt);
     ease(p.legR.rotation, 'x', 0.32, 9, dt);
@@ -1865,7 +1888,11 @@ function updateBallPhysics(dt) {
     // goalkeeper holds the ball briefly
     if (p.role === 'GK') {
       p.holdTimer += dt;
-      if (p.holdTimer > 1.0) { p.holdTimer = 0; keeperDistribute(p); }
+      /* the catch resolves in his hands: the ball comes up to chest height and
+         stays there through the close-up instead of sitting at his feet */
+      const lift = Math.min(1, p.holdTimer * 5);
+      ball.pos.set(p.pos.x + fx * 0.30, BALL_R + lift * 1.15, p.pos.z + fz * 0.30);
+      if (p.holdTimer > (match.saveCam > 0 ? 1.9 : 1.0)) { p.holdTimer = 0; keeperDistribute(p); }
     }
   } else {
     ball.vel.y -= GRAVITY * dt;
@@ -1939,6 +1966,9 @@ function updateKeepers(dt) {
     if (Math.abs(gap) < 0.6) continue;          // straight at him: stay big, let him catch it
     p.dive = 0.7;
     p.diveDir = Math.sign(gap) || 1;
+    /* the camera goes with him: the push-in starts on the dive, not after it */
+    match.saveCam = Math.max(match.saveCam, SAVE_CAM * 1.55);
+    match.saveGk = p;
     p.vel.set(0, 0, 0);
     p.vel.z = p.diveDir * THREE.MathUtils.clamp(Math.abs(gap) / 0.5, 2.2, 3.2);
   }
@@ -1970,7 +2000,24 @@ function tryPossession(dt) {
         return;
       }
     }
-    const saved = best.role === 'GK' && shotSpeed > 11;
+    const saved = best.role === 'GK' && shotSpeed > 7;
+    /* a screamer or a ball at the very edge of his reach is pushed away; anything
+       he gets his body behind he holds */
+    const parry = saved && (shotSpeed > 18 || bd > 0.92);
+    if (parry) {
+      const away = Math.sign(ball.vel.x) || 1;
+      ball.pos.x -= away * 0.24;
+      ball.vel.x = -away * Math.min(15, shotSpeed * 0.45);
+      ball.vel.z = (Math.sign(ball.pos.z - best.pos.z) || 1) * Math.min(7.5, 2.5 + shotSpeed * 0.18);
+      ball.vel.y = 3.4;
+      ball.cooldown = 0.45;
+      ball.lastKicker = best;
+      match.lastTouchTeam = best.team;
+      match.saveCam = Math.max(match.saveCam, SAVE_CAM); match.saveGk = best;
+      showBanner('SAVED!', best.name.toUpperCase());
+      sfx.bounce(); sfx.ooh(0.18); match.crowdSurge = 0.6;
+      return;
+    }
     giveBall(best);
     if (!saved && shotSpeed > 12) {
       /* a hard ball into the feet squirts a little off the boot instead of sticking */
@@ -1983,7 +2030,10 @@ function tryPossession(dt) {
     }
     match.lastTouchTeam = best.team;
     if (best.role === 'GK') best.holdTimer = 0;
-    if (saved) { showBanner('SAVED!', best.name.toUpperCase()); sfx.bounce(); sfx.ooh(0.16); match.crowdSurge = 0.5; }
+    if (saved) {
+      match.saveCam = Math.max(match.saveCam, SAVE_CAM); match.saveGk = best;
+      showBanner('SAVED!', best.name.toUpperCase()); sfx.bounce(); sfx.ooh(0.16); match.crowdSurge = 0.5;
+    }
   }
 }
 
@@ -3250,6 +3300,7 @@ function updateMatch(dt) {
   if (match.phase === 'shootout') updateShootout(dt);
 
   if (match.goalCam > 0) match.goalCam = Math.max(0, match.goalCam - dt);
+  if (match.saveCam > 0) match.saveCam = Math.max(0, match.saveCam - dt);
   const active = match.phase === 'play' || match.phase === 'kickoff';
   if (active) {
     if (controlled.down > 0) switchPlayer();
@@ -3359,6 +3410,7 @@ const _camFwd = new THREE.Vector3();
 let shakeT = 0, shakeAmp = 0;
 let slowT = 0;                     // cinematic slow motion after a powerful shot
 const SLOW_SCALE = 0.34, SLOW_LEN = 0.55;
+const SAVE_CAM = 1.45;            // seconds of keeper close-up after a save
 function cameraShake(amp, dur) { shakeAmp = Math.max(shakeAmp, amp); shakeT = Math.max(shakeT, dur); }
 function applyCameraShake(dt) {
   if (shakeT > 0) {
@@ -3399,6 +3451,22 @@ function updateCamera(dt) {
     const spotX = gx - dir * 11;
     camera.position.set(spotX - dir * 6.4, 2.8, 3.6);
     camera.lookAt(gx + dir * 1.0, -3.2, -0.3);
+    return;
+  }
+  if (match.saveCam > 0 && match.saveGk) {
+    /* a short push-in on the keeper: the catch, in his hands */
+    const gk = match.saveGk;
+    const k = 1 - match.saveCam / SAVE_CAM;
+    const push = Math.sin(Math.min(1, k * 1.25) * Math.PI);
+    const gx = -side(gk.team) * HL;
+    const back = Math.sign(gk.pos.x - gx) || 1;          // away from his own goal line
+    const d = 6.8 - 3.4 * push;
+    const camT = _camT.set(gk.pos.x + back * d * 0.62, 1.85 + 0.45 * push, gk.pos.z + d * 0.66);
+    const lookT = _camL.set(gk.pos.x + back * 0.18, 1.30, gk.pos.z);
+    const kk = 1 - Math.pow(0.0016, dt);
+    camPos.lerp(camT, kk); camLook.lerp(lookT, kk);
+    camera.position.copy(camPos);
+    camera.lookAt(camLook);
     return;
   }
   if (camMode !== camModePrev) { camModePrev = camMode; camBlendT = 0.6; }
