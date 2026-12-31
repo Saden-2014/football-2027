@@ -838,6 +838,7 @@ class Player {
     this.warned = false;   // verbal warning given    // bookings
     this.off = false;    // sent off
     this.kickT = 0;      // kicking leg animation
+    this.strike = null;  // the four-phase shot: wind up, contact, follow through, recover
     this.celebT = 0;     // goal celebration
     this.celebrateT = 0; // running to the scorer
     this.celebTarget = null;
@@ -1112,7 +1113,7 @@ function ballTo(target, power, lift, byPlayer) {
   ball.bend = 0;
   ball.hitPost = 0;
   ball.pos.y = Math.max(ball.pos.y, BALL_R + 0.02);
-  if (byPlayer) byPlayer.kickT = 0.34;
+  if (byPlayer && !byPlayer.strike) byPlayer.kickT = 0.34;
   sfx.kick(power);
 }
 
@@ -1127,7 +1128,7 @@ function kickInDirection(dir, power, lift, byPlayer) {
 }
 
 function shoot(p, mul) {
-  if (ball.owner !== p) return;
+  if (ball.owner !== p || p.strike) return;
   const blk = offsideBlocker(p);
   const goalX = side(p.team) * HL;
   // pick the side the keeper is not covering, with a little error
@@ -1144,9 +1145,27 @@ function shoot(p, mul) {
   const dist = ball.pos.distanceTo(target);
   const power = THREE.MathUtils.clamp(17 + dist * 0.42, 19, 33) * (mul || 1);
   offsideExempt = false;
-  if ((mul || 1) >= 1.05 && ball.pos.distanceTo(target) > 16) slowT = SLOW_LEN;
-  ballTo(target, power, 1.6 + Math.random() * 1.6, p);
-  if (blk) { callOffside(p.team, blk); return; }
+  /* the strike is animated in four phases and the ball leaves at contact, not on the keypress */
+  startStrike(p, { target: target.clone(), power: power, lift: 1.6 + Math.random() * 1.6, mul: mul || 1, blk: blk });
+}
+
+/* ---- the four-phase strike ---- */
+const STRIKE = { wind: 0.09, contact: 0.17, follow: 0.31, end: 0.46 };
+
+function startStrike(p, shot) {
+  if (!p || p.strike) return;
+  p.strike = { t: 0, hit: false, shot: shot };
+  p.kickT = 0;
+}
+
+function releaseStrike(p) {
+  const st = p.strike; if (!st || !st.shot) return;
+  const sh = st.shot;
+  st.shot = null;
+  if (ball.owner !== p) return;                      // robbed during the wind up
+  if (sh.mul >= 1.05 && ball.pos.distanceTo(sh.target) > 16) slowT = SLOW_LEN;
+  ballTo(sh.target, sh.power, sh.lift, p);
+  if (sh.blk) { callOffside(p.team, sh.blk); return; }
   if (p.team === 1) match.stats.shotsH++; else match.stats.shotsA++;
   sfx.lift(0.16);
   if (p === controlled) showHint('Nice shot!', 900);
@@ -1551,7 +1570,43 @@ function animatePlayer(p, dt) {
   const amp = Math.min(1.0, sp / 6.6);
   const sw = Math.sin(p.legPhase) * amp;
 
-  if (p.kickT > 0) {
+  if (p.strike) {
+    const t = p.strike.t;
+    if (t < STRIKE.wind) {                       // 1: plant and draw the leg back
+      const k = t / STRIKE.wind;
+      ease(p.legR.rotation, 'x', 0.62 * k, 26, dt);
+      ease(p.kneeR.rotation, 'x', 0.95 * k, 26, dt);
+      ease(p.legL.rotation, 'x', -0.26 * k, 22, dt);
+      ease(p.armL.rotation, 'x', -0.55 * k, 18, dt);
+      ease(p.armR.rotation, 'x', 0.55 * k, 18, dt);
+      ease(mesh.rotation, 'x', -0.12 * k, 16, dt);
+    } else if (t < STRIKE.contact) {             // 2: strike, foot through the ball
+      const k = (t - STRIKE.wind) / (STRIKE.contact - STRIKE.wind);
+      ease(p.legR.rotation, 'x', 0.62 - 1.9 * k, 34, dt);
+      ease(p.kneeR.rotation, 'x', 0.95 - 0.85 * k, 30, dt);
+      ease(p.legL.rotation, 'x', -0.26 + 0.10 * k, 26, dt);
+      ease(p.armL.rotation, 'x', -0.55 - 0.55 * k, 24, dt);
+      ease(p.armR.rotation, 'x', 0.55 - 0.25 * k, 24, dt);
+      ease(mesh.rotation, 'x', -0.12 + 0.20 * k, 20, dt);
+    } else if (t < STRIKE.follow) {              // 3: follow through, leg up and across
+      const k = (t - STRIKE.contact) / (STRIKE.follow - STRIKE.contact);
+      ease(p.legR.rotation, 'x', -1.28 - 0.40 * k, 18, dt);
+      ease(p.kneeR.rotation, 'x', 0.10 + 0.50 * k, 18, dt);
+      ease(p.legL.rotation, 'x', -0.16, 16, dt);
+      ease(p.armL.rotation, 'x', -1.10 + 0.30 * k, 16, dt);
+      ease(p.armR.rotation, 'x', 0.30, 16, dt);
+      ease(mesh.rotation, 'x', 0.08 - 0.05 * k, 14, dt);
+    } else {                                     // 4: recover onto the run
+      const k = (t - STRIKE.follow) / (STRIKE.end - STRIKE.follow);
+      ease(p.legR.rotation, 'x', -1.68 + 1.40 * k, 12, dt);
+      ease(p.kneeR.rotation, 'x', 0.60 - 0.40 * k, 12, dt);
+      ease(p.legL.rotation, 'x', -0.16 + 0.20 * k, 12, dt);
+      ease(p.armL.rotation, 'x', -0.80 + 0.60 * k, 12, dt);
+      ease(p.armR.rotation, 'x', 0.30 - 0.20 * k, 12, dt);
+      ease(mesh.rotation, 'x', 0.03, 12, dt);
+    }
+    mesh.position.y = 0;
+  } else if (p.kickT > 0) {
     // plant the standing foot, swing the kicking leg, follow through
     const k = 1 - p.kickT / 0.34;
     const swing = Math.sin(Math.min(1, k) * Math.PI);
@@ -2978,6 +3033,11 @@ function updateMatch(dt) {
     const waiting = (match.phase === 'kickoff' && !match.started) || match.celebrating;
     for (const p of players) {
       if (p.kickCd > 0) p.kickCd -= dt;
+      if (p.strike) {
+        p.strike.t += dt;
+        if (!p.strike.hit && p.strike.t >= STRIKE.contact) { p.strike.hit = true; releaseStrike(p); }
+        if (p.strike.t >= STRIKE.end) p.strike = null;
+      }
       if (p.tackleCd > 0) p.tackleCd -= dt;
       if (waiting) {
         // nobody moves and nobody can nick the ball before the whistle,
@@ -3790,9 +3850,20 @@ function renderMenu() {
   if (note) note.textContent = (STADIUMS.find(s => s.id === APP.setup.stadium) || STADIUMS[0]).name + ' \u00B7 ' + Math.round(APP.setup.half / 60) + ' MINUTE HALVES \u00B7 ' + (DIFFICULTY[APP.setup.diff] || DIFF).name;
   const cont = $('apContinue'), contNote = $('apContinueNote');
   if (cont && contNote) {
-    const has = !!(APP.lastResult);
-    cont.style.opacity = has ? '1' : '.5';
-    contNote.textContent = has ? ('LAST: ' + APP.lastResult.home + ' ' + APP.lastResult.hs + '-' + APP.lastResult.as + ' ' + APP.lastResult.away) : 'NO MATCH PLAYED YET';
+    const live = activeCompUnfinished();
+    if (live) {
+      const nx = cpNextForUser(live);
+      const foe = nx && nx.fix ? (nx.fix.h === live.me ? nx.fix.a : nx.fix.h) : null;
+      const kind = live.kind === 'league' ? 'LEAGUE' : live.kind === 'cup' ? 'KNOCKOUT CUP' : 'TOURNAMENT';
+      cont.style.opacity = '1';
+      contNote.textContent = kind + (foe ? ' \u00B7 ' + cpName(foe) : ' \u00B7 FINISHED');
+    } else if (APP.lastResult) {
+      cont.style.opacity = '1';
+      contNote.textContent = 'LAST: ' + APP.lastResult.home + ' ' + APP.lastResult.hs + '-' + APP.lastResult.as + ' ' + APP.lastResult.away;
+    } else {
+      cont.style.opacity = '.5';
+      contNote.textContent = 'NO MATCH PLAYED YET';
+    }
   }
 }
 
@@ -3969,8 +4040,19 @@ const apSwap = $('apSwap');
 if (apSwap) apSwap.onclick = () => { uiClick(); const h = APP.home; APP.home = APP.away; APP.away = h; saveApp(); renderTeams(); };
 const apQuick = $('apQuick');
 if (apQuick) apQuick.onclick = () => { uiClick(); APP.mode = 'quick'; saveApp(); showScreen('preview'); };
+/* CONTINUE picks the competition up where he left it, and only falls back to the last match */
+function activeCompUnfinished() {
+  const c = APP.activeComp && APP.comps[APP.activeComp];
+  return (c && !c.champion) ? c : null;
+}
 const apCont = $('apContinue');
-if (apCont) apCont.onclick = () => { uiClick(); if (!APP.lastResult) { toast('Nothing to continue yet'); return; } showScreen('preview'); };
+if (apCont) apCont.onclick = () => {
+  uiClick();
+  const c = activeCompUnfinished();
+  if (c) { showScreen('comp'); toast('Back to ' + cpKindName(c.kind)); return; }
+  if (APP.lastResult) { showScreen('preview'); return; }
+  toast('Nothing to continue yet');
+};
 const apKit = $('apChangeKit');
 if (apKit) apKit.onclick = () => {
   uiClick();
