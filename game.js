@@ -1081,6 +1081,7 @@ function shoot(p, mul) {
   const dist = ball.pos.distanceTo(target);
   const power = THREE.MathUtils.clamp(17 + dist * 0.42, 19, 33) * (mul || 1);
   offsideExempt = false;
+  if ((mul || 1) >= 1.05 && ball.pos.distanceTo(target) > 16) slowT = SLOW_LEN;
   ballTo(target, power, 1.6 + Math.random() * 1.6, p);
   if (blk) { callOffside(p.team, blk); return; }
   if (p.team === 1) match.stats.shotsH++; else match.stats.shotsA++;
@@ -2441,18 +2442,32 @@ bindBtn('bTackle',
     if (held >= 0.3) hardTackle(); else doTackle();
   });
 
+let lastSwitched = null;
 function switchPlayer() {
   const pool = homeTeam.filter(p => p !== controlled && p.role !== 'GK' && p.down <= 0 && !p.off);
   if (!pool.length) return;
-  // nearest to the ball, with a nudge toward players goal-side of it (relevant to the play)
-  let best = null, bs = 1e9;
+  const dir = side(1);
+  const attacking = ball.owner && ball.owner.team === 1;
+  const carrier = ball.owner;
+  let best = null, bs = -1e9;
   for (const p of pool) {
     const dBall = p.pos.distanceTo(ball.pos);
-    const goalSide = p.pos.x < ball.pos.x ? 0 : 7;
-    const s = dBall + goalSide;
-    if (s < bs) { bs = s; best = p; }
+    const dBallC = carrier ? p.pos.distanceTo(carrier.pos) : dBall;
+    const fwd = (p.pos.x - ball.pos.x) * dir;
+    const goalSide = fwd < 0 ? 1 : 0;
+    const space = Math.min(14, Math.min(...players.filter(o => o.team !== p.team).map(o => o.pos.distanceTo(p.pos))));
+    let s;
+    if (attacking) {
+      // the most useful man for the next ball: ahead of play, in space, not crowded out
+      s = fwd * 0.8 - dBall * 0.45 + space * 0.55;
+    } else {
+      // the man best placed to challenge: close to the carrier, goal-side of the ball
+      s = -dBallC * 1.0 + goalSide * 6 + space * 0.15;
+    }
+    if (p === lastSwitched) s -= 7;           // do not bounce between the same two men
+    if (s > bs) { bs = s; best = p; }
   }
-  if (best) { setControlled(best); showHint('Switched to ' + best.name, 800); }
+  if (best) { lastSwitched = best; setControlled(best); showHint('Switched to ' + best.name, 800); }
 }
 
 function hardTackle() {
@@ -2884,6 +2899,8 @@ const camLook = new THREE.Vector3(0, 0, 0);
 
 const _camT = new THREE.Vector3(), _camL = new THREE.Vector3();
 let shakeT = 0, shakeAmp = 0;
+let slowT = 0;                     // cinematic slow motion after a powerful shot
+const SLOW_SCALE = 0.34, SLOW_LEN = 0.55;
 function cameraShake(amp, dur) { shakeAmp = Math.max(shakeAmp, amp); shakeT = Math.max(shakeT, dur); }
 function applyCameraShake(dt) {
   if (shakeT > 0) {
@@ -2920,7 +2937,8 @@ function updateCamera(dt) {
   if (camMode !== camModePrev) { camModePrev = camMode; camBlendT = 0.6; }
   if (camBlendT > 0) camBlendT = Math.max(0, camBlendT - dt);
   // a slower glide while the view is changing, a tighter one once it has settled
-  let rate = camBlendT > 0 ? 0.05 : 0.008;
+  let rate = camBlendT > 0 ? 0.05 : 0.0022;
+  if (Math.hypot(controlled.vel.x, controlled.vel.z) > 6.4) rate *= 0.45;   // tighter when he sprints
   let target = _camT, look = _camL;
 
   if (match.goalCam > 0 && match.goalScorer) {
@@ -2966,8 +2984,10 @@ function updateCamera(dt) {
     // follow the player under control: behind him, high enough to see the pitch ahead
     const p = controlled;
     const dir = side(p.team);
-    const ax = p.pos.x * 0.82 + ball.pos.x * 0.18;
-    const az = p.pos.z * 0.86 + ball.pos.z * 0.14;
+    const lead = 0.22;                       // how far ahead of him the camera aims
+    const loose = ball.owner ? 0.18 : 0.42;  // a loose ball pulls the frame more
+    const ax = p.pos.x * (1 - loose) + ball.pos.x * loose + p.vel.x * lead;
+    const az = p.pos.z * (1 - loose) + ball.pos.z * loose + p.vel.z * lead;
     const desk = !touchOn();
     const zoom = SETTINGS.camDist || 1;
     const back = (portrait ? 19 : (desk ? 14 : 13.5)) * zoom;
@@ -3183,8 +3203,10 @@ function animate(now) {
   if (app.screen === 'menu') menuT += dt;
   if (app.screen === 'intro') { app.introT += dt; if (app.introT >= INTRO_TOTAL) startMatch(); }
   const t0 = performance.now();
-  if (!match.paused) updateMatch(dt);
-  updateCamera(dt);
+  let sdt = dt;
+  if (slowT > 0) { slowT = Math.max(0, slowT - dt); sdt = dt * SLOW_SCALE; }
+  if (!match.paused) updateMatch(sdt);
+  updateCamera(sdt);
   updateHud(dt);
   const t1 = performance.now();
   renderer.render(scene, camera);
