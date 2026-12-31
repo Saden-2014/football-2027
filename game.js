@@ -977,11 +977,12 @@ const match = {
   stats: { shotsH: 0, shotsA: 0, foulsH: 0, foulsA: 0, cardsH: 0, cardsA: 0, possH: 0, possA: 0 }
 };
 
-let pendingOffside = null;   // { player, team, t } set when a pass finds a man in an offside position
+let pendingOffside = null;
+let offsideExempt = false;   // set by a goal kick, throw-in or corner, cleared by the next ball played   // { player, team, t } set when a pass finds a man in an offside position
 
 function resetPositions(kickoffTeam) {
   match.celebrating = false;
-  swipeKick = null; penalty = null; showAimCue(false);
+  swipeKick = null; penalty = null; showAimCue(false); offsideExempt = false;
   for (const p of players) {
     const t = p.formationTarget(new THREE.Vector3());
     p.place(t.x, t.z);
@@ -1046,6 +1047,7 @@ function ballTo(target, power, lift, byPlayer) {
   ball.cooldown = 0.22;
   ball.vel.set(_v1.x * power, lift, _v1.z * power);
   ball.bend = 0;
+  ball.hitPost = 0;
   ball.pos.y = Math.max(ball.pos.y, BALL_R + 0.02);
   if (byPlayer) byPlayer.kickT = 0.34;
   sfx.kick(power);
@@ -1063,6 +1065,7 @@ function kickInDirection(dir, power, lift, byPlayer) {
 
 function shoot(p, mul) {
   if (ball.owner !== p) return;
+  const blk = offsideBlocker(p);
   const goalX = side(p.team) * HL;
   // pick the side the keeper is not covering, with a little error
   const gk = players.find(o => o.team !== p.team && o.role === 'GK');
@@ -1077,7 +1080,9 @@ function shoot(p, mul) {
   const target = _v2.set(goalX, 0.6, aimZ);
   const dist = ball.pos.distanceTo(target);
   const power = THREE.MathUtils.clamp(17 + dist * 0.42, 19, 33) * (mul || 1);
+  offsideExempt = false;
   ballTo(target, power, 1.6 + Math.random() * 1.6, p);
+  if (blk) { callOffside(p.team, blk); return; }
   if (p.team === 1) match.stats.shotsH++; else match.stats.shotsA++;
   sfx.lift(0.16);
   if (p === controlled) showHint('Nice shot!', 900);
@@ -1099,6 +1104,7 @@ function pass(p, forward, mul) {
   }
   if (!best) { kickInDirection(p.facing, 13, 0.9, p); return; }
   pendingOffside = isOffside(p, best) ? { player: best, team: p.team, t: 3.0 } : null;
+  offsideExempt = false;
   const lead = best.vel.clone().multiplyScalar(forward ? 0.34 : 0.2);
   const tgt = best.pos.clone().add(lead);
   const d = tgt.distanceTo(ball.pos);
@@ -1526,6 +1532,15 @@ function updateBallPhysics(dt) {
     }
   } else {
     ball.vel.y -= GRAVITY * dt;
+    // the frame: a shot that hits a post comes back out, and play goes on
+    if (!ball.hitPost && ball.pos.y < GOAL_H + 0.15 &&
+        Math.abs(Math.abs(ball.pos.x) - HL) < 0.3 &&
+        Math.abs(Math.abs(ball.pos.z) - GOAL_W / 2) < 0.14) {
+      ball.hitPost = 1;
+      ball.vel.x = -ball.vel.x * 0.55;
+      ball.pos.x = Math.sign(ball.pos.x) * (HL - 0.15);
+      sfx.bounce();
+    }
     if (ball.bend) {
       // a curled strike keeps bending until it loses its spin
       ball.vel.z += ball.bend * dt;
@@ -1698,6 +1713,7 @@ function runRestart(dt) {
   }
   if (restart.t > 0) return;
   const r = restart;
+  offsideExempt = (r.type === 'goalkick' || r.type === 'throw' || r.type === 'corner');
   restart = null;
   if (!taker) { ball.cooldown = 0.3; return; }
   taker.pos.set(r.x - Math.sign(r.x || 1) * 0.7, 0, r.z - Math.sign(r.z || 1) * (r.type === 'goalkick' ? 0 : 0.7));
@@ -1878,9 +1894,28 @@ function outOfPlay() {
 /* ---------------------------------------------------------
    offside
    --------------------------------------------------------- */
+/* a man in an offside position standing in the keeper's line of vision */
+function offsideBlocker(striker) {
+  const gk = players.find(o => o.team !== striker.team && o.role === 'GK');
+  if (!gk) return null;
+  const ax = ball.pos.x, az = ball.pos.z;
+  const dx = gk.pos.x - ax, dz = gk.pos.z - az;
+  const len2 = dx * dx + dz * dz || 1;
+  for (const q of players) {
+    if (q.team !== striker.team || q === striker || q.off || q.down > 0) continue;
+    if (!isOffside(striker, q)) continue;
+    const t = ((q.pos.x - ax) * dx + (q.pos.z - az) * dz) / len2;
+    if (t < 0.12 || t > 1.05) continue;
+    const px = ax + dx * t, pz = az + dz * t;
+    if (Math.hypot(q.pos.x - px, q.pos.z - pz) < 2.0) return q;
+  }
+  return null;
+}
+
 function isOffside(passer, receiver) {
   if (!receiver || receiver.team !== passer.team) return false;
-  if (match.phase !== 'play' || restart || freeKick || penalty) return false;  // never from a restart
+  if (match.phase !== 'play' || restart) return false;
+  if (offsideExempt) return false;   // no offence direct from a goal kick, throw-in or corner
   const dir = side(passer.team);
   const recX = receiver.pos.x * dir;
   if (recX < 0.5) return false;                     // own half is never offside
@@ -3353,6 +3388,7 @@ window.__fb = {
   startMatch, startIntro, goMenu,
   pass, shoot, clearBall, giveBall, doTackle, hardTackle, switchPlayer, updateMode,
   awardPenalty, beginRestart, armSwipeKick, strikeSetPiece, get swipeKick() { return swipeKick; },
+  offsideBlocker, get offsideExempt() { return offsideExempt; },
   bookPlayer, sendOff, beginRestart, isOffside, placeWall, statsHtml,
   get pendingOffside() { return pendingOffside; }, rainbowFlick, doTackle, hardTackle, get perf() { return perf; },
   get restart() { return restart; },
