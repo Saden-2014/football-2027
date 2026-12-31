@@ -3061,11 +3061,12 @@ function updateCamera(dt) {
     camera.updateProjectionMatrix();
   }
   if (match.phase === 'shootout' && match.so) {
-    /* behind the taker, the goal and the keeper in frame */
+    /* behind and above the taker, aimed low so the spot and the ball ride clear of the
+       shootout panel at the bottom of the screen, with the goal and keeper in the top third */
     const gx = soGoalX(), dir = Math.sign(gx);
     const spotX = gx - dir * 11;
-    camera.position.set(spotX - dir * 6.5, 3.4, 2.0);
-    camera.lookAt(gx + dir * 4.0, 0.9, 0);
+    camera.position.set(spotX - dir * 6.4, 2.8, 3.6);
+    camera.lookAt(gx + dir * 1.0, -3.2, -0.3);
     return;
   }
   if (camMode !== camModePrev) { camModePrev = camMode; camBlendT = 0.6; }
@@ -3562,7 +3563,7 @@ window.__fb = {
   get restart() { return restart; },
   get uiMode() { return uiMode; },
   get controlled() { return controlled; },
-  get so() { return match.so; }, soKick: (team, aim) => soKick(team, aim), get soState() { return match.so; },
+  get so() { return match.so; }, soKick: (team, aim, power) => soKick(team, aim, power), get soState() { return match.so; },
   startShootout, startExtraTime, doFullTime, get etHalf() { return ET_HALF(); }, get halfSeconds() { return HALF_SECONDS; },
   get APP() { return APP; }
 };
@@ -4443,20 +4444,33 @@ function soTeamOvr(team) {
   return t && t.ovr ? t.ovr : 80;
 }
 
-/* one kick: the keeper commits to a side, the taker picks one, the ratings decide the rest */
-function soResolve(kickTeam, aim) {
+/* one kick: the keeper commits to a side, the taker's placement and power decide the rest.
+   aimZ runs -1 (his left) to +1 (his right), power 0 .. 1 from the length of the swipe. */
+function soResolve(kickTeam, aimZ, power) {
   const tk = match.so.taker;
   const roleBonus = tk && tk.role === 'ATT' ? 0.045 : tk && tk.role === 'MID' ? 0 : -0.05;
   const ovr = soTeamOvr(kickTeam), gkOvr = soTeamOvr(-kickTeam);
   let p = 0.80 + roleBonus + (ovr - 80) * 0.006 - (gkOvr - 80) * 0.005;
+  aimZ = Math.max(-1, Math.min(1, aimZ || 0));
+  power = Math.max(0.12, Math.min(1, power == null ? 0.6 : power));
+  const aim = Math.abs(aimZ) < 0.34 ? 'center' : (aimZ < 0 ? 'left' : 'right');
+  const place = Math.abs(aimZ);
   const r = Math.random();
   const dive = r < 0.44 ? 'left' : r < 0.88 ? 'right' : 'center';
   if (dive === aim) p -= aim === 'center' ? 0.14 : 0.31;
   else if (aim !== 'center') p += 0.02;
   if (aim === 'center' && dive !== 'center') p -= 0.04;
-  p = Math.max(0.28, Math.min(0.94, p));
-  const scored = Math.random() < p;
-  return { scored: scored, dive: dive, aim: aim, kind: scored ? 'goal' : (dive === aim ? 'save' : 'miss'), p: Math.round(p * 100) };
+  p += place * 0.06;                                // tighter to the post, harder to reach
+  if (power < 0.45) p -= (0.45 - power) * 0.45;     // a soft kick is a save
+  else if (power > 0.78) p += (power - 0.78) * 0.35;
+  p = Math.max(0.25, Math.min(0.94, p));
+  /* a full-blooded strike into a corner can fly: over the bar or wide of the post */
+  const wild = Math.max(0, power - 0.84) * 2.4 + Math.max(0, place - 0.78) * power * 1.2;
+  let kind;
+  if (Math.random() < wild) kind = 'miss';
+  else kind = Math.random() < p ? 'goal' : (dive === aim ? 'save' : 'miss');
+  return { scored: kind === 'goal', dive: dive, aim: aim, aimZ: aimZ, power: power, kind: kind,
+           wild: kind === 'miss' ? (Math.random() < 0.45 ? 'high' : 'wide') : null, p: Math.round(p * 100) };
 }
 
 function soPlace(kickTeam) {
@@ -4491,11 +4505,14 @@ function soLaunch(res) {
   const so = match.so;
   const gx = soGoalX(), dir = Math.sign(gx);
   const zSign = res.aim === 'left' ? -1 : res.aim === 'right' ? 1 : 0;
-  const aimZ = zSign * (GOAL_W / 2 - 1.1);
-  let tx, ty, tz;
-  if (res.kind === 'goal') { tx = gx + dir * 1.1; ty = res.aim === 'center' ? 1.1 : 1.55; tz = aimZ * 0.92; }
-  else if (res.kind === 'save') { tx = gx + dir * 0.55; ty = 1.0; tz = aimZ * 0.55; }
-  else { tx = gx + dir * 2.6; ty = 1.5; tz = (zSign || 1) * (GOAL_W / 2 + 1.6); }
+  const aimZ = res.aimZ || 0, power = res.power == null ? 0.6 : res.power;
+  const zEdge = GOAL_W / 2 - 0.35;
+  let tz = Math.max(-zEdge, Math.min(zEdge, aimZ * zEdge));
+  let tx, ty;
+  if (res.kind === 'goal') { tx = gx + dir * 1.1; ty = 0.42 + power * 1.0; }
+  else if (res.kind === 'save') { tx = gx + dir * 0.55; ty = 0.55 + power * 0.7; }
+  else if (res.wild === 'high') { tx = gx + dir * 0.85; ty = GOAL_H + 0.9; }
+  else { tx = gx + dir * 1.3; ty = 0.9; tz = (aimZ < 0 ? -1 : 1) * (GOAL_W / 2 + 1.5); }
   so.anim = { from: ball.pos.clone(), to: new THREE.Vector3(tx, ty, tz), t: 0, dur: 0.62, res: res, zSign: zSign };
   so.stage = 'fly';
   if (so.taker) so.taker.kickT = 0.25;
@@ -4514,10 +4531,10 @@ function soBanner(res) {
   else { showBanner('MISSED', 'wide of the post'); sfx.whistle(); }
 }
 
-function soKick(team, aim) {
+function soKick(team, aimZ, power) {
   const so = match.so; if (!so) return;
   so.turn = team;
-  const res = soResolve(team, aim);
+  const res = soResolve(team, aimZ, power);
   so.pending = res;
   soLaunch(res);
   soAimShow(false);
@@ -4557,7 +4574,7 @@ function soAfterKick() {
   soPlace(so.turn);
   soRender();
   soAimShow(so.turn === 1);
-  if (soMsgEl) soMsgEl.textContent = so.turn === 1 ? 'PICK YOUR CORNER' : 'OPPONENT TO KICK';
+  if (soMsgEl) soMsgEl.textContent = so.turn === 1 ? 'SWIPE UP TO SHOOT' : 'OPPONENT TO KICK';
 }
 
 function updateShootout(dt) {
@@ -4566,9 +4583,10 @@ function updateShootout(dt) {
     so.t -= dt;
     if (so.turn === -1 && so.t <= 0) {
       const r = Math.random();
-      soKick(-1, r < 0.44 ? 'left' : r < 0.86 ? 'right' : 'center');
+      const az = r < 0.42 ? -(0.45 + Math.random() * 0.4) : r < 0.84 ? (0.45 + Math.random() * 0.4) : (Math.random() * 0.4 - 0.2);
+      soKick(-1, az, 0.55 + Math.random() * 0.4);
     } else if (so.turn === 1 && so.t <= -12) {
-      soKick(1, 'center');       // he never picked: take it anyway so the shootout cannot stall
+      soKick(1, 0, 0.55);       // he never picked: take it anyway so the shootout cannot stall
     }
   } else if (so.stage === 'fly') {
     const a = so.anim; a.t += dt;
@@ -4596,7 +4614,7 @@ function startShootout() {
   soRender();
   soShow(true);
   soAimShow(true);
-  if (soMsgEl) soMsgEl.textContent = 'PICK YOUR CORNER';
+  if (soMsgEl) soMsgEl.textContent = 'SWIPE UP TO SHOOT';
   showBanner('PENALTY SHOOTOUT', 'five kicks each');
   sfx.whistle();
 }
@@ -4645,10 +4663,17 @@ function doFullTime() {
 
 /* ---------------- shootout panel ---------------- */
 const soMsgEl = document.getElementById('soMsg');
-const soBtnsEl = document.getElementById('soBtns');
+const soBarsEl = document.getElementById('soBars');
 
 function soAimShow(on) {
-  if (soBtnsEl) soBtnsEl.style.display = on ? 'flex' : 'none';
+  if (soBarsEl) soBarsEl.style.display = on ? 'flex' : 'none';
+}
+
+/* the panel meters: power fills left to right, the tick is where in the goal it is going */
+function soMeter(power, aim) {
+  const f = document.getElementById('soPowerFill'), t = document.getElementById('soAimTick');
+  if (f) f.style.width = Math.round(Math.max(0, Math.min(1, power)) * 100) + '%';
+  if (t) t.style.left = (50 + Math.max(-1, Math.min(1, aim)) * 46).toFixed(1) + '%';
 }
 
 function soDots(list, taken) {
@@ -4672,13 +4697,49 @@ function soRender() {
   if (da) da.innerHTML = soDots(so.kicks.filter(k => k.team === -1), so.aTaken);
 }
 
-if (soBtnsEl) {
-  soBtnsEl.querySelectorAll('[data-aim]').forEach(b => {
-    b.onclick = () => {
-      const so = match.so;
-      if (!so || so.stage !== 'aim' || so.turn !== 1) return;
-      soKick(1, b.getAttribute('data-aim'));
-    };
-  });
+/* the kick itself: drag up for power, drag across to place it. A mouse drag and a finger
+   swipe are the same pointer events, so it plays the same on the phone and the desktop. */
+let soSwipe = null;
+let soKeyAim = 0;
+
+function soCanSwipe() {
+  const so = match.so;
+  return !!(so && match.phase === 'shootout' && so.stage === 'aim' && so.turn === 1);
 }
+
+(function bindSoSwipe() {
+  const cv = renderer.domElement;
+  const read = (x, y) => {
+    if (!soSwipe) return;
+    soSwipe.power = THREE.MathUtils.clamp((soSwipe.y0 - y - 16) / 150, 0, 1);
+    soSwipe.aim = THREE.MathUtils.clamp((x - soSwipe.x0) / 130, -1, 1);
+    soMeter(soSwipe.power, soSwipe.aim);
+  };
+  cv.addEventListener('pointerdown', (e) => {
+    if (!soCanSwipe()) return;
+    soSwipe = { x0: e.clientX, y0: e.clientY, aim: 0, power: 0 };
+    soMeter(0, 0);
+  });
+  cv.addEventListener('pointermove', (e) => { if (soSwipe) read(e.clientX, e.clientY); });
+  cv.addEventListener('pointerup', (e) => {
+    if (!soSwipe) return;
+    read(e.clientX, e.clientY);
+    const dy = soSwipe.y0 - e.clientY, aim = soSwipe.aim, power = soSwipe.power;
+    soSwipe = null;
+    soMeter(0, 0);
+    if (dy < 22) return;                      // it has to be an upward drag to be a kick
+    soKick(1, aim, Math.max(0.25, power));
+  });
+  cv.addEventListener('pointercancel', () => { soSwipe = null; soMeter(0, 0); });
+})();
+
+/* desktop fallback without a drag: A / D place it, K or SPACE strikes */
+window.addEventListener('keydown', (e) => {
+  if (!soCanSwipe()) return;
+  const k = (e.key || '').toLowerCase();
+  if (k === 'a' || k === 'arrowleft') { soKeyAim = Math.max(-1, soKeyAim - 0.34); soMeter(0.65, soKeyAim); }
+  else if (k === 'd' || k === 'arrowright') { soKeyAim = Math.min(1, soKeyAim + 0.34); soMeter(0.65, soKeyAim); }
+  else if (k === 'k' || k === ' ') { const a = soKeyAim; soKeyAim = 0; soMeter(0, 0); soKick(1, a, 0.65); }
+});
+
 if (soPanelEl) soPanelEl.classList.remove('show');

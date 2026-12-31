@@ -563,10 +563,9 @@
   <div class="soHead"><span id="soNameH">HOME</span><b id="soTally">0 - 0</b><span id="soNameA">AWAY</span></div>
   <div class="soDots"><span id="soDotsH"></span><span id="soDotsA"></span></div>
   <div class="soMsg" id="soMsg">PICK YOUR CORNER</div>
-  <div class="soBtns" id="soBtns">
-    <button class="soBtn" data-aim="left">LEFT</button>
-    <button class="soBtn" data-aim="center">CENTRE</button>
-    <button class="soBtn" data-aim="right">RIGHT</button>
+  <div class="soBars" id="soBars">
+    <div class="soBarRow"><span>POWER</span><div class="soBar"><i id="soPowerFill"></i></div></div>
+    <div class="soBarRow"><span>PLACE</span><div class="soBar"><i class="soMid"></i><b id="soAimTick"></b></div></div>
   </div>
 </div>
 
@@ -856,9 +855,13 @@ document.addEventListener('pointerdown', function (e) {
 .soDots i.in{background:#28d17c;color:#06210f}
 .soDots i.out{background:#ff6a5e;color:#2a0a06}
 .soMsg{text-align:center;font-size:9px;letter-spacing:.12em;color:#ffd24a;margin-top:6px;text-transform:uppercase}
-.soBtns{display:flex;gap:6px;margin-top:6px}
-.soBtn{flex:1;padding:9px 6px;font-size:10px;font-weight:700;letter-spacing:.08em;border-radius:9px;border:1px solid rgba(120,190,255,.45);background:rgba(30,70,120,.75);color:#eaf4ff}
-.soBtn:active{background:#ffd24a;color:#0b1a2c}
+.soBars{margin-top:6px;display:flex;flex-direction:column;gap:5px}
+.soBarRow{display:flex;align-items:center;gap:8px}
+.soBarRow span{font-size:8px;letter-spacing:.1em;color:#8fb0d0;width:50px}
+.soBar{position:relative;flex:1;height:8px;border-radius:5px;background:rgba(255,255,255,.10);overflow:hidden}
+.soBar i{position:absolute;left:0;top:0;bottom:0;width:0%;background:linear-gradient(90deg,#3fe08a,#ffd23f,#ff5b4a)}
+.soBar i.soMid{left:50%;width:1px;background:rgba(255,255,255,.5)}
+.soBar b{position:absolute;top:-2px;bottom:-2px;left:50%;width:3px;background:#fff;border-radius:2px}
 body.so-mode #buttons,body.so-mode #stick,body.so-mode #stickzone,body.so-mode #stickhint,body.so-mode #modechip,body.so-mode #ctlstrip{opacity:0;pointer-events:none}
 .cp-srow{display:flex;justify-content:space-between;gap:8px;font-size:8.6px;color:#c7ddf2;padding:1.5px 0;border-bottom:1px solid rgba(120,190,255,.10)}
 .cp-srow b{color:#fff}
