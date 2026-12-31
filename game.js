@@ -3000,7 +3000,14 @@ function updateMatch(dt) {
         flickOwner = null;
       }
     }
-    if (ball.owner) { if (ball.owner.team === 1) match.stats.possH += dt; else match.stats.possA += dt; }
+    /* possession only runs while the ball is actually in play: at a kick off the
+       taker holds the ball and the clock is stopped, which used to pile minutes
+       onto one side and skew the percentages. Loose ball counts for the side
+       that touched it last. */
+    if (match.phase === 'play' && match.started && !match.celebrating) {
+      const pt = ball.owner ? ball.owner.team : (match.lastTouchTeam || 1);
+      if (pt === 1) match.stats.possH += dt; else match.stats.possA += dt;
+    }
     const g = checkGoal();
     if (g) scoreGoal(g);
     else outOfPlay();
