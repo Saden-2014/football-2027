@@ -1535,6 +1535,7 @@ function powerShot(p, mul) {
     offsideExempt = false;
     startStrike(pl, { target: target, power: power, lift: 2.2, mul: (mul || 1) * 1.15,
                       blk: offsideBlocker(pl), kind: 'power', heavy: true });
+    match.powerZoom = 1;                 // the camera pushes in on the strike
     if (pl === controlled) { showHint('POWER SHOT', 900); powerFlash(); }
   });
 }
@@ -2327,9 +2328,9 @@ function updateKeepers(dt) {
     const d = Math.abs(dx);
     if (d > 26) continue;
     const t = d / vx;                           // time to the line
-    if (t < 0.12 || t > 0.65) continue;         // no time to set, or too early to commit
+    if (t < 0.09 || t > 0.78) continue;         // no time to set, or too early to commit
     // he reads the shot imperfectly: a better keeper has the smaller error
-    const err = 1.45 / DIFF.keeper;
+    const err = 1.05 / DIFF.keeper;
     const pz = ball.pos.z + ball.vel.z * t + (Math.random() - 0.5) * err;
     if (Math.abs(pz) > GOAL_W / 2 + 1.6) continue;   // going wide, no dive
     const gap = pz - p.pos.z;
@@ -2360,7 +2361,7 @@ function tryPossession(dt) {
     if (isGK && p.throwT > 0) continue;          // he has only just thrown it out
     if (ball.cooldown > 0 && !isGK) continue;   // the kick cooldown must not lock a keeper out of a save
     const d = Math.hypot(p.pos.x - ball.pos.x, p.pos.z - ball.pos.z);
-    const reach = isGK ? (p.dive > 0 ? 1.15 : 1.5) : 1.2;
+    const reach = isGK ? (p.dive > 0 ? 1.45 : 1.6) : 1.2;
     if (d < reach && ball.pos.y < (isGK ? 2.3 : 1.9) && d < bd) { bd = d; best = p; }
   }
   if (best) {
@@ -2375,7 +2376,7 @@ function tryPossession(dt) {
     const saved = best.role === 'GK' && shotSpeed > 7;
     /* a screamer or a ball at the very edge of his reach is pushed away; anything
        he gets his body behind he holds */
-    const parry = saved && (shotSpeed > 18 || bd > 0.92);
+    const parry = saved && (shotSpeed > 22 || bd > 1.05);
     if (parry) {
       const away = Math.sign(ball.vel.x) || 1;
       ball.pos.x -= away * 0.24;
@@ -2983,10 +2984,30 @@ function applyTeams() {
   const awayKit = clash ? away.alt : away;
   teamHomeSel = home; teamAwaySel = away;
 
-  const kitFor = (t) => ({ shirt: t.shirt, shorts: t.shorts, sock: t.sock,
-    text: t.text, boot: t.boot, skin: t.skin, short: t.short });
+  /* the keepers wear their own colour: far from their own outfield shirt and far
+     from the opposition's, and different from each other */
+  const GK_KITS = [0xffe14d, 0x141414, 0x8a4fff, 0x00b3b3, 0xff7a1a, 0x9fe870];
+  const pickKeeper = (ownShirt, oppShirt, avoid) => {
+    let best = GK_KITS[0], bestGap = -1;
+    for (const c of GK_KITS) {
+      if (avoid != null && c === avoid) continue;
+      const g = Math.min(colorGap(c, ownShirt), colorGap(c, oppShirt));
+      if (g > bestGap) { bestGap = g; best = c; }
+    }
+    return best;
+  };
+  const gkHome = pickKeeper(home.shirt, awayKit.shirt, null);
+  const gkAway = pickKeeper(awayKit.shirt, home.shirt, gkHome);
+  teamHomeSel.gkShirt = gkHome; teamAwaySel.gkShirt = gkAway;
+
   for (const p of players) {
     const t = p.team === 1 ? home : awayKit;
+    if (p.role === 'GK') {
+      const gk = p.team === 1 ? gkHome : gkAway;
+      p.rebuild({ shirt: gk, shorts: gk, sock: gk, text: '#101418',
+        skin: p.kit.skin, boot: p.kit.boot, short: t.short });
+      continue;
+    }
     p.rebuild({ shirt: t.shirt, shorts: t.shorts, sock: t.sock, text: t.text,
       skin: p.kit.skin, boot: p.kit.boot, short: t.short });
   }
@@ -3218,6 +3239,12 @@ function applyMode() {
 }
 
 function updateMode(dt) {
+  /* the CLEAR button takes the SHOOT slot while he is in the half his team
+     defends, and gives it back the moment he crosses the halfway line */
+  if (buttonsEl) {
+    const ownHalf = !!controlled && side(controlled.team) * controlled.pos.x < 0;
+    buttonsEl.classList.toggle('ownhalf', ownHalf);
+  }
   if (modeLock > 0) modeLock = Math.max(0, modeLock - dt);
   let t = 0;
   if (ball.owner) t = ball.owner.team;
@@ -3847,26 +3874,26 @@ function updateSkill(dt) {
     const sp = 1.0 + 1.8 * u;
     p.vel.x = p.facing.x * sp; p.vel.z = p.facing.z * sp;
   } else if (skill.name === 'rainbow') {
-    /* rainbow: the ball is rolled up his leg and flicked over his own head, then
-       he leans forward and runs onto it. It stays attached the whole way, so it
-       can never be left floating or behind him */
+    /* the ball wraps round him: out to his right, round behind his back, and out
+       in front again, staying at his body all the way. A circle in the body frame,
+       rising to about waist height as it passes behind him. */
     const blend = 1 - Math.min(1, t / 0.08);
-    if (k < 0.22) {
+    const theta = Math.PI * 2 * easeIO(k);
+    const fwd = 0.82 * Math.cos(theta);
+    const side = 0.82 * Math.sin(theta);
+    const up = BALL_R + 0.78 * Math.sin(Math.PI * k);
+    if (k < 0.12) {
       skillSet(SK.SKILL_PREPARATION);
-      skillBallAt(p, 0.42, BALL_R, 0, blend);
-    } else if (k < 0.58) {
-      const u = easeIO((k - 0.22) / 0.36);
-      skillSet(SK.BALL_LIFT);
-      skillBallAt(p, 0.42 + 0.5 * u, BALL_R + 2.15 * u, 0, 0);
-    } else if (k < 0.72) {
-      skillSet(SK.BALL_CONTROL);
-      skillBallAt(p, 0.95, 2.35, 0, 0);
+      skillBallAt(p, 0.82, BALL_R, 0, blend);
+    } else if (k < 0.9) {
+      skillSet(k < 0.5 ? SK.BALL_LIFT : SK.BALL_CONTROL);
+      skillBallAt(p, fwd, up, side, 0);
     } else {
-      const u = easeIO((k - 0.72) / 0.28);
       skillSet(SK.SKILL_COMPLETION);
-      skillBallAt(p, 0.95 + 0.55 * u, 2.35 - 2.05 * u, 0, 0);
+      const u = easeIO((k - 0.9) / 0.1);
+      skillBallAt(p, 0.82 - 0.36 * u, up, 0, 0);
     }
-    p.vel.x = p.facing.x * (1.4 + 2.0 * k); p.vel.z = p.facing.z * (1.4 + 2.0 * k);
+    p.vel.x = p.facing.x * 1.6; p.vel.z = p.facing.z * 1.6;
     p.flickT = Math.max(p.flickT, 0.12);
   }
   if (k >= 1 && skill.state !== SK.NORMAL_PLAY) skillRelease(false);
@@ -3932,7 +3959,9 @@ pitchEl.addEventListener('pointerup', (e) => {
   const dx = e.clientX - swipe.x0, dy = e.clientY - swipe.y0;
   const dt = (performance.now() - swipe.t0) / 1000;
   const dist = Math.hypot(dx, dy);
-  if (dist < 14 && dt < 0.4) { knockForward(); return; }      // REMOVE BG: roll and recover
+  /* any short touch is a tap, however long the finger rested: a light touch used
+     to fire nothing at all if it lasted past 0.4 s */
+  if (dist < 14) { knockForward(); return; }                 // REMOVE BG: roll and recover
   if (dist < 40 || dt > 0.8) return;
   /* one swipe, seven skills: the angle of the swipe picks the move */
   const ang = Math.atan2(-dy, dx) * 180 / Math.PI;             // 90 = straight up
@@ -4107,11 +4136,28 @@ function updateMatch(dt) {
         match.started = true;
         sfx.whistle();
         showBanner('KICK OFF');
+        /* the kick off is played, not run: the taker squares it to a team mate.
+           The user gets a moment to play it himself before it is taken off him. */
+        const taker = ball.owner;
+        if (taker) {
+          match.kickoffPass = { p: taker, t: taker === controlled ? 1.6 : 0.45 };
+        }
       }
     }
   }
 
   if (match.phase === 'play') {
+    if (match.kickoffPass) {
+      const kp = match.kickoffPass;
+      kp.t -= dt;
+      if (kp.t <= 0) {
+        match.kickoffPass = null;
+        if (ball.owner === kp.p && !kp.p.off && kp.p.down <= 0) {
+          /* a short square ball to the nearest team mate: the kick off is a pass */
+          pass(kp.p, false, 0.85);
+        }
+      }
+    }
     if (!match.training) match.clock += dt;
     if (match.half === 1 && match.clock >= HALF_SECONDS) {
       match.clock = HALF_SECONDS;
@@ -4378,7 +4424,10 @@ function updateCamera(dt) {
     const az = p.pos.z * (1 - loose) + ball.pos.z * loose + p.vel.z * lead;
     const desk = !touchOn();
     /* the shipped distance, dipped briefly while a shot is on its way */
-    const zoom = (SETTINGS.camDist || 1) * (1 - 0.18 * Math.min(1, (match.shotCam || 0) / 0.85));
+    /* a power shot gets its own push in, on top of the normal lean the camera takes
+     on any strike: short, smooth, and never while a replay or a restart owns the view */
+  const pz = (replay || match.paused || match.celebrating) ? 0 : (match.powerZoom || 0);
+  const zoom = (SETTINGS.camDist || 1) * (1 - 0.18 * Math.min(1, (match.shotCam || 0) / 0.85) - 0.13 * pz);
     const back = (portrait ? 19 : (desk ? 14 : 13.5)) * zoom;
     const high = (portrait ? 22 : (desk ? 14 : 13.5)) * zoom;
     // stay behind him, but never so far back that the camera leaves the pitch
@@ -4611,6 +4660,7 @@ function updateHud(dt) {
   }
   if (match.crowdSurge > 0) match.crowdSurge = Math.max(0, match.crowdSurge - dt * 0.45);
   if (match.shotCam > 0) match.shotCam = Math.max(0, match.shotCam - dt);
+  if (match.powerZoom > 0) match.powerZoom = Math.max(0, match.powerZoom - dt * 1.6);
   miniTimer += dt;
   if (miniTimer > 0.1) { miniTimer = 0; drawMini(); }
   if (SETTINGS.fps) {
@@ -4657,13 +4707,17 @@ function cycleCamera() {
   showHint('Camera: ' + camMode, 900);
 }
 
+let dynScale = 1;        // adaptive resolution: drops when the frame rate does
 function applyQuality() {
   const low = SETTINGS.quality === 'low';
   const scale = SETTINGS.scale || 1;
   renderer.shadowMap.enabled = !low;
   sun.castShadow = !low;
-  const dpr = low ? Math.min(1, window.devicePixelRatio || 1) : Math.min(window.devicePixelRatio || 1, 2);
-  renderer.setPixelRatio(dpr * scale);
+  /* a phone screen does not need 2x pixels to look sharp: capping it is the
+     single biggest frame rate win on a low-end device */
+  const cap = touchOn() ? 1.5 : 2;
+  const dpr = low ? Math.min(1, window.devicePixelRatio || 1) : Math.min(window.devicePixelRatio || 1, cap);
+  renderer.setPixelRatio(dpr * scale * dynScale);
   scene.fog = low ? null : new THREE.Fog(0x0a1730, 240, 620);
 }
 
@@ -4800,7 +4854,16 @@ function animate(now) {
   perf.logic = perf.logic * 0.9 + (t1 - t0) * 0.1;
   perf.draw = perf.draw * 0.9 + (t2 - t1) * 0.1;
   perf.frames++;
-  if (t2 - perf.lastT > 1000) { perf.fps = perf.frames * 1000 / (t2 - perf.lastT); perf.frames = 0; perf.lastT = t2; }
+  if (t2 - perf.lastT > 1000) {
+    perf.fps = perf.frames * 1000 / (t2 - perf.lastT);
+    perf.frames = 0; perf.lastT = t2;
+    /* hold the frame rate up on a slow device by giving up resolution, and take
+       it back when there is headroom again */
+    if (started) {
+      if (perf.fps < 40 && dynScale > 0.62) { dynScale = Math.max(0.62, dynScale - 0.12); applyQuality(); }
+      else if (perf.fps > 56 && dynScale < 1) { dynScale = Math.min(1, dynScale + 0.06); applyQuality(); }
+    }
+  }
 }
 
 /* boot */

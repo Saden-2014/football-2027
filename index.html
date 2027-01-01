@@ -184,6 +184,10 @@
     background:radial-gradient(circle at 38% 32%, #9fd0ff, #14458f 72%);
     border-color:rgba(190,225,255,.62);box-shadow:0 0 16px rgba(70,140,255,.42)}
   #buttons.defend #bClear{display:grid}
+  /* in his own half CLEAR takes the SHOOT slot, and SHOOT comes back on the
+     halfway line */
+  #buttons.attack.ownhalf #bShoot{display:none}
+  #buttons.ownhalf #bClear{display:grid}
 
   /* contextual control sets: attacking and defending are never on screen together */
   #buttons.attack #bTackle{display:none}
