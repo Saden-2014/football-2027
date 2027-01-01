@@ -913,6 +913,7 @@ class Player {
     this.off = false;    // sent off
     this.kickT = 0;      // kicking leg animation
     this.throwT = 0;     // a keeper who has just thrown it out cannot catch his own throw
+    this.emergencyCd = 0;  // last-ditch challenge cooldown
     this.strike = null;  // the four-phase shot: wind up, contact, follow through, recover
     this.receiveT = 0;   // a lofted ball is on its way to him
     this.receiveAt = null;
@@ -1265,6 +1266,7 @@ function ballTo(target, power, lift, byPlayer) {
   _v1.normalize();
   ball.owner = null;
   ball.lastKicker = byPlayer;
+  ball.lastTouch = byPlayer || ball.lastTouch;
   ball.cooldown = 0.22;
   ball.vel.set(_v1.x * power, lift, _v1.z * power);
   ball.bend = 0;
@@ -1277,6 +1279,7 @@ function ballTo(target, power, lift, byPlayer) {
 function kickInDirection(dir, power, lift, byPlayer) {
   ball.owner = null;
   ball.lastKicker = byPlayer;
+  ball.lastTouch = byPlayer || ball.lastTouch;
   ball.cooldown = 0.22;
   ball.vel.set(dir.x * power, lift, dir.z * power);
   ball.pos.y = Math.max(ball.pos.y, BALL_R + 0.02);
@@ -1664,6 +1667,8 @@ function giveBall(p) {
   ball.vel.set(0, 0, 0);
   ball.pos.y = BALL_R;
   ball.lastKicker = p;
+  ball.lastTouch = p;            // who actually touched it last, for throw-ins and corners
+  match.lastTouchTeam = p.team;
   p.receiveT = 0;
   /* a real first touch: the ball settles in front of him from wherever it arrived
      instead of snapping to the carry point */
@@ -1743,6 +1748,11 @@ function thinkAI(p, dt) {
     // on the ball
     const distGoal = p.pos.distanceTo(myGoal);
     const pressure = Math.min(...players.filter(o => o.team !== p.team).map(o => o.pos.distanceTo(p.pos)), 20);
+    /* in his own third and closed down: get rid of it, properly, up the pitch */
+    const ownGoalX = -side(p.team) * HL;
+    if (p.team === -1 && Math.abs(p.pos.x - ownGoalX) < 34 && pressure < 4.5 && Math.random() < dt * 2.4) {
+      if (clearBallFor(p)) return;
+    }
     const range = p.team === -1 ? DIFF.shootRange : 26;
     if (distGoal < range && Math.abs(p.pos.z) < 26 && Math.random() < dt * 1.1) { shoot(p); return; }
     if (pressure < 4.2 && Math.random() < dt * 0.9) { pass(p, true); return; }
@@ -1761,30 +1771,60 @@ function thinkAI(p, dt) {
 
   const chaser = nearestToBall(p.team);
   if (chaser === p && (!ball.owner || ball.owner.team !== p.team)) {
-    // press the ball
-    const tgt = ball.pos;
-    steerTo(p, tgt.x, tgt.z, p.team === -1 ? 1.06 * DIFF.press : 1.06, dt);
+    /* press the ball, but run to where it is going rather than where it is: that
+       is the interception and the block, without a separate system for either */
+    let tx = ball.pos.x, tz = ball.pos.z;
+    const ballSp = Math.hypot(ball.vel.x, ball.vel.z);
+    if (ballSp > 4) {
+      const d = Math.hypot(ball.pos.x - p.pos.x, ball.pos.z - p.pos.z);
+      const lead = Math.min(1.2, d / Math.max(5, p.speed * 0.9));
+      tx += ball.vel.x * lead;
+      tz += ball.vel.z * lead;
+    }
+    steerTo(p, tx, tz, p.team === -1 ? 1.06 * DIFF.press : 1.06, dt);
     // tackle attempt
-    if (ball.owner && ball.owner.team !== p.team && p.pos.distanceTo(ball.owner.pos) < 1.35) {
+    if (ball.owner && ball.owner.team !== p.team && p.pos.distanceTo(ball.owner.pos) < 1.6) {
       const victim = ball.owner;
       const gapX = victim.pos.x - p.pos.x, gapZ = victim.pos.z - p.pos.z;
       const gap = Math.max(0.3, Math.hypot(gapX, gapZ));
       const closing = (p.vel.x * gapX + p.vel.z * gapZ) / gap;   // must actually be coming at him
-      if ((closing > 0.6 || gap < 0.9) && p.tackleCd <= 0) {
+      if ((closing > 0.5 || gap < 1.0) && p.tackleCd <= 0) {
         p.tackleCd = 1.15;                      // one attempt, then he has to recover
-        const base = p.team === -1 ? DIFF.tackle * 0.42 : 0.32;
-        const winChance = victim === controlled ? base * 0.62 : base;
-        if (Math.random() < winChance) {
+        const out = tackleOutcome(p, victim, 'stand');
+        const c = tackleContact(p, victim);
+        if (out === 'win' && c.ballGap <= 1.55) {
           giveBall(p);
           victim.down = victim === controlled ? 0.75 : 1.2;
           victim.vel.set(0, 0, 0);
           victim.kickCd = 0.6;
+        } else if (out !== 'miss') {
+          deflectBall(p, victim, c);            // a foot in, ball comes off him
         } else {
-          // beaten by the touch: he is out of the play for a moment
           p.kickCd = 0.45;
           p.vel.multiplyScalar(0.22);
           victim.kickCd = 0.12;
           if (victim === controlled) victim.vel.multiplyScalar(1.18);
+        }
+      }
+    }
+    /* emergency challenge: a carrier bearing down on our goal gets a committed
+       one, whether or not the normal press is ready for it */
+    if (ball.owner && ball.owner.team !== p.team && (p.emergencyCd || 0) <= 0) {
+      const carrier = ball.owner;
+      const ownGoalX = -side(p.team) * HL;
+      const danger = Math.hypot(carrier.pos.x - ownGoalX, carrier.pos.z) < 22;
+      if (danger && p.pos.distanceTo(carrier.pos) < 2.6 && p.stamina > 0.15) {
+        p.emergencyCd = 2.4;
+        p.stamina = Math.max(0, p.stamina - 0.12);
+        p.lungeT = 0.3;
+        const c2 = tackleContact(p, carrier);
+        const out2 = tackleOutcome(p, carrier, 'slide');
+        if (out2 === 'win' && c2.ballGap <= 1.7) {
+          giveBall(p);
+          carrier.down = 1.0; carrier.vel.set(0, 0, 0); carrier.kickCd = 0.7;
+          showHint('Last-ditch tackle', 800);
+        } else if (out2 !== 'miss') {
+          deflectBall(p, carrier, c2);
         }
       }
     }
@@ -3360,6 +3400,7 @@ bindBtn('bSprint',
 bindBtn('bSwitch', () => switchPlayer(), null, true);
 /* TACKLE: tap for a standing tackle, hold past 0.3 s for a hard tackle */
 const tackleHold = { on: false, t: 0 };
+bindBtn('bClear', () => clearAway(), null, true);
 bindBtn('bTackle',
   () => { tackleHold.on = true; tackleHold.t = performance.now(); },
   () => {
@@ -3457,13 +3498,20 @@ function hardTackle() {
         sfx.whistle();
         placeWall(target.team, ball.pos);
       }
-    } else if (Math.random() < 0.78) {
-      giveBall(p);
-      target.down = 1.1; target.vel.set(0, 0, 0); target.kickCd = 0.8;
-      showHint('Hard tackle won', 900);
     } else {
-      target.kickCd = 0.15;
-      showHint('Slid past him', 800);
+      const c = tackleContact(p, target);
+      const out = tackleOutcome(p, target, 'slide');
+      if (out === 'win' && c.ballGap <= 1.7) {
+        giveBall(p);
+        target.down = 1.1; target.vel.set(0, 0, 0); target.kickCd = 0.8;
+        showHint('Hard tackle won', 900);
+      } else if (out !== 'miss') {
+        deflectBall(p, target, c);
+        showHint('Ball away', 800);
+      } else {
+        target.kickCd = 0.15;
+        showHint('Slid past him', 800);
+      }
     }
   } else if (!target && p.pos.distanceTo(ball.pos) < 2.4) {
     giveBall(p);
@@ -3473,27 +3521,133 @@ function hardTackle() {
   }
 }
 
-function doTackle() {
-  if (controlled.down > 0 || controlled.slideT > 0 || controlled.tackleCd > 0) return;
-  controlled.tackleCd = 0.6;
-  controlled.lungeT = 0.34;                 // the leg goes out, then comes back
-  const target = ball.owner;
-  const dir = new THREE.Vector3(ball.pos.x - controlled.pos.x, 0, ball.pos.z - controlled.pos.z);
-  if (dir.lengthSq() > 0.001) dir.normalize();
-  controlled.vel.addScaledVector(dir, 4.5); // a step in, not a charge
-  if (target && target.team !== controlled.team && controlled.pos.distanceTo(target.pos) < 2.5) {
-    if (Math.random() < 0.8) {
-      giveBall(controlled);
-      target.down = 1.35; target.vel.set(0, 0, 0); target.kickCd = 0.7;
-      showHint('Tackle won', 800);
-    } else {
-      target.kickCd = 0.2;
-      controlled.down = 0.9;
-      showHint('Tackle missed', 700);
-    }
-  } else if (!target && controlled.pos.distanceTo(ball.pos) < 2.0) {
-    giveBall(controlled);
+/* ---------------------------------------------------------
+   CLEARANCE — a real kick, aimed, never a teleport
+   --------------------------------------------------------- */
+function clearBallFor(p) {
+  if (!p || p.down > 0 || p.off) return false;
+  if (ball.owner !== p) {
+    if (p.pos.distanceTo(ball.pos) < 2.2 && ball.pos.y < 1.3) giveBall(p);
+    else return false;
   }
+  /* a free man up the pitch takes it if there is one; otherwise it goes long
+     and wide, away from the middle of the park where the danger is */
+  let mate = null, bestScore = -1e9;
+  for (const q of players) {
+    if (q.team !== p.team || q === p || q.off || q.role === 'GK' || q.down > 0) continue;
+    const d = q.pos.distanceTo(p.pos);
+    if (d < 8 || d > 45) continue;
+    const open = Math.min(...players.filter(o => o.team !== p.team).map(o => o.pos.distanceTo(q.pos)), 30);
+    const fwd = (q.pos.x - p.pos.x) * side(p.team);
+    const s = open * 0.8 + fwd * 0.7 - d * 0.1;
+    if (s > bestScore) { bestScore = s; mate = q; }
+  }
+  if (mate) {
+    const dist = Math.max(6, mate.pos.distanceTo(ball.pos));
+    const T = THREE.MathUtils.clamp(0.55 + dist * 0.05, 0.7, 1.8);
+    ballTo(mate.pos.clone(), (dist / T) * 1.15, 0.5 * GRAVITY * T * 0.6, p);
+  } else {
+    const z = Math.sign(p.pos.z || 1) * (HW - 6);
+    const target = new THREE.Vector3(
+      THREE.MathUtils.clamp(p.pos.x + side(p.team) * 40, -HL + 3, HL - 3), 0, z);
+    ballTo(target, 26, 5.4, p);
+  }
+  p.kickT = 0.34;
+  sfx.kick(20);
+  return true;
+}
+
+function clearAway() {
+  const p = controlled;
+  if (!p || p.strike) return;
+  if (clearBallFor(p)) showHint('Cleared', 700);
+}
+
+/* ---------------------------------------------------------
+   TACKLING — the contact decides the outcome, not a dice roll
+   A challenge is read from where the tackler actually is relative to the carrier
+   and the ball: how close his foot gets to the ball, whether he is in front, level
+   or coming through the back of him. That gives three outcomes:
+     win      the foot gets the ball cleanly and it stays with him
+     partial  he gets a foot in but not through it: the ball comes off the
+              challenge, away from the tackler and across the carrier's body
+     miss     he never got there and is out of the play for a moment
+   Possession is only ever given when the ball is genuinely within his reach after
+   the contact, so no animation can award the ball on its own.
+   --------------------------------------------------------- */
+function tackleContact(tackler, carrier) {
+  const fx = carrier.facing.x, fz = carrier.facing.z;
+  const ax = tackler.pos.x - carrier.pos.x, az = tackler.pos.z - carrier.pos.z;
+  const gap = Math.hypot(ax, az) || 0.001;
+  const front = (ax * fx + az * fz) / gap;        // +1 straight in front, -1 behind
+  const sideDot = (ax * fz - az * fx) / gap;      // which shoulder he came over
+  const ballGap = Math.hypot(ball.pos.x - tackler.pos.x, ball.pos.z - tackler.pos.z);
+  let quality = THREE.MathUtils.clamp(1 - (ballGap - 0.45) / 1.9, 0, 1);
+  quality *= front > -0.25 ? 1 : 0.65;            // through the back of him is harder
+  quality *= THREE.MathUtils.clamp(1.15 - gap * 0.10, 0.35, 1);
+  return { front: front, side: sideDot, gap: gap, ballGap: ballGap, quality: quality };
+}
+
+function tackleOutcome(tackler, carrier, kind) {
+  const c = tackleContact(tackler, carrier);
+  if (c.ballGap > 2.0 || c.gap > 3.0) return 'miss';
+  const edge = c.quality * (kind === 'slide' ? 1.1 : 1) + (tackler === controlled ? 0.06 : 0);
+  const roll = Math.random() * 0.8;
+  if (edge > 0.52 + roll) return 'win';
+  if (edge > 0.22 + roll * 0.5) return 'partial';
+  return 'miss';
+}
+
+/* the ball comes off the challenge: away from the tackler, with the side he came
+   over pushing it across the carrier's body. Real physics, no teleport. */
+function deflectBall(tackler, carrier, c) {
+  const away = new THREE.Vector3(ball.pos.x - tackler.pos.x, 0, ball.pos.z - tackler.pos.z);
+  if (away.lengthSq() < 0.001) away.set(side(carrier.team), 0, 0);
+  away.normalize();
+  const lateral = new THREE.Vector3(-away.z, 0, away.x).multiplyScalar((c.side || 0) * 0.6);
+  away.add(lateral).normalize();
+  const speed = 5.5 + Math.random() * 5.5;
+  ball.owner = null;
+  ball.lastKicker = tackler;
+  ball.lastTouch = tackler;
+  ball.cooldown = 0.22;
+  ball.pos.y = Math.max(ball.pos.y, BALL_R + 0.02);
+  ball.vel.set(away.x * speed, 0.5 + Math.random() * 1.4, away.z * speed);
+  carrier.kickCd = Math.max(carrier.kickCd, 0.3);
+  carrier.touchT = 0.2;
+  match.lastTouchTeam = tackler.team;
+  sfx.kick(Math.max(6, speed * 0.6));
+}
+
+function doTackle() {
+  const p = controlled;
+  if (p.down > 0 || p.slideT > 0 || p.tackleCd > 0) return;
+  p.tackleCd = 0.6;
+  p.lungeT = 0.34;                          // the leg goes out, then comes back
+  const dir = new THREE.Vector3(ball.pos.x - p.pos.x, 0, ball.pos.z - p.pos.z);
+  if (dir.lengthSq() > 0.001) dir.normalize();
+  p.vel.addScaledVector(dir, 4.5);          // a step in, not a charge
+  const carrier = ball.owner;
+  if (carrier && carrier.team !== p.team) {
+    const c = tackleContact(p, carrier);
+    const out = tackleOutcome(p, carrier, 'stand');
+    if (out === 'win' && c.ballGap <= 1.55) {
+      giveBall(p);
+      carrier.down = 0.95; carrier.vel.set(0, 0, 0); carrier.kickCd = 0.7;
+      showHint('Tackle won', 800);
+    } else if (out !== 'miss') {
+      /* he got a foot in but not through it, or the ball was outside his reach
+         when the challenge landed: it comes off him instead of changing hands */
+      deflectBall(p, carrier, c);
+      showHint('Ball away', 700);
+      if (c.front < -0.25 && Math.random() < 0.3) { p.tackleCd = 0.9; p.kickCd = 0.3; }
+    } else {
+      p.kickCd = 0.45; p.vel.multiplyScalar(0.25);
+      showHint('Beaten', 700);
+    }
+    return;
+  }
+  if (!carrier && p.pos.distanceTo(ball.pos) < 2.0) giveBall(p);
 }
 
 /* ---------------------------------------------------------
@@ -4009,6 +4163,7 @@ function updateMatch(dt) {
       }
       if (p.tackleCd > 0) p.tackleCd -= dt;
       if (p.throwT > 0) p.throwT = Math.max(0, p.throwT - dt);
+      if (p.emergencyCd > 0) p.emergencyCd = Math.max(0, p.emergencyCd - dt);
       if (waiting) {
         // nobody moves and nobody can nick the ball before the whistle,
         // except the team running to the scorer to celebrate
@@ -4850,6 +5005,7 @@ window.__fb = {
   startMatch, startIntro, goMenu,
   pass, shoot, clearBall, giveBall, doTackle, hardTackle, switchPlayer, updateMode, airStrike,
   normalShot, drivenShot, lobShot, powerShot, fakeShot, loftedPass, loftedTarget, classifyGesture,
+  tackleContact, tackleOutcome, deflectBall, clearBallFor, clearAway,
   skill, SK, skillBusy, skillRoll, skillStepOver, skillDragBack, skillRainbow, knockUp, spinTurn, knockForward, rainbowFlick,
   get charge() { return charge; }, get powerEl() { return powerEl; }, startCharge, releaseCharge,
   awardPenalty, beginRestart, armSwipeKick, strikeSetPiece, get swipeKick() { return swipeKick; },

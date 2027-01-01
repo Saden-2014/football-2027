@@ -179,6 +179,11 @@
   #bSwitch:active,#bSwitch.on{transform:scale(.9);filter:brightness(1.22)}
   #bTackle{width:68px;height:68px;right:0;bottom:6px;font-size:12px;display:none;
     background:radial-gradient(circle at 38% 32%, #ff9d5c, #b3450a 72%);box-shadow:0 0 16px rgba(240,120,40,.45)}
+  /* CLEAR: only on screen while defending, in the slot PASS uses when attacking */
+  #bClear{width:74px;height:74px;right:106px;bottom:30px;font-size:11px;letter-spacing:.8px;display:none;
+    background:radial-gradient(circle at 38% 32%, #9fd0ff, #14458f 72%);
+    border-color:rgba(190,225,255,.62);box-shadow:0 0 16px rgba(70,140,255,.42)}
+  #buttons.defend #bClear{display:grid}
 
   /* contextual control sets: attacking and defending are never on screen together */
   #buttons.attack #bTackle{display:none}
@@ -380,6 +385,7 @@
     #bSprint{width:88px;height:88px;right:0;bottom:4px;font-size:12px}
     #bThrough{width:62px;height:62px;right:90px;bottom:114px;font-size:10px}
     #bPass{width:68px;height:68px;right:94px;bottom:24px;font-size:11px}
+    #bClear{width:68px;height:68px;right:94px;bottom:24px;font-size:10px}
     /* the meter and the mode chip stack above the cluster instead of over the pitch */
     #power{width:110px;right:calc(4px + env(safe-area-inset-right));bottom:calc(226px + env(safe-area-inset-bottom));padding:2px 5px 4px}
     #modechip{bottom:198px;right:8px}
@@ -420,6 +426,7 @@
     #bSprint{width:86px;height:86px;right:0;bottom:8px;font-size:12px}
     #bThrough{width:70px;height:70px;right:86px;bottom:116px;font-size:10px}
     #bPass{width:70px;height:70px;right:86px;bottom:34px;font-size:10px}
+    #bClear{width:70px;height:70px;right:86px;bottom:34px;font-size:10px}
     #power{width:110px;right:calc(4px + env(safe-area-inset-right));bottom:calc(218px + env(safe-area-inset-bottom));padding:2px 5px 4px}
     #modechip{bottom:194px;right:8px}
     #bSwitch{width:56px;height:56px;right:162px;bottom:120px;font-size:9px}
@@ -565,6 +572,7 @@
       <div class="abtn" id="bSprint">SPRINT</div>
       <div class="abtn" id="bSwitch"><b>&#8644;</b><span>SWITCH</span></div>
       <div class="abtn" id="bTackle">TACKLE</div>
+      <div class="abtn" id="bClear">CLEAR</div>
     </div>
     <div id="modechip">ATTACK</div>
   </div>
