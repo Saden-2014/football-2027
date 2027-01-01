@@ -1771,6 +1771,34 @@ function thinkAI(p, dt) {
     if (ad < 1.45 && Math.random() < dt * 5) { if (airStrike(p, 0.9)) return; }
   }
 
+  /* a shot on its way at our goal: every defender near its path gets across to
+     block it, not just the nearest man */
+  if (!ball.owner && !p.air && !p.strike) {
+    const bsp = Math.hypot(ball.vel.x, ball.vel.z);
+    const atOurGoal = ball.vel.x * -side(p.team) > 0;
+    if (bsp > 10 && atOurGoal) {
+      const d = Math.hypot(ball.pos.x - p.pos.x, ball.pos.z - p.pos.z);
+      if (d < 18) {
+        const lead = Math.min(0.9, d / Math.max(6, p.speed));
+        const bx = ball.pos.x + ball.vel.x * lead, bz = ball.pos.z + ball.vel.z * lead;
+        steerTo(p, bx, bz, 1.12, dt);
+        return;
+      }
+    }
+    /* a pass travelling across the pitch: cut the lane rather than chase the ball */
+    if (bsp > 4 && bsp <= 12 && p.role !== 'GK') {
+      const px = ball.pos.x - p.pos.x, pz = ball.pos.z - p.pos.z;
+      const vlen = bsp || 1;
+      const t = Math.max(0, Math.min(1.4, (px * ball.vel.x + pz * ball.vel.z) / (vlen * vlen)));
+      const cx = ball.pos.x + ball.vel.x * t, cz = ball.pos.z + ball.vel.z * t;
+      const cut = Math.hypot(cx - p.pos.x, cz - p.pos.z);
+      if (cut < 9 && t > 0.05) {
+        steerTo(p, cx, cz, 1.05, dt);
+        return;
+      }
+    }
+  }
+
   const chaser = nearestToBall(p.team);
   if (chaser === p && (!ball.owner || ball.owner.team !== p.team)) {
     /* press the ball, but run to where it is going rather than where it is: that
@@ -2468,8 +2496,49 @@ let restart = null;   // { type, team, x, z, t }
 
 function teamName(t) { return t === 1 ? teamHomeSel.name : teamAwaySel.name; }
 
+/* corner and goal-kick shape: real bodies in real places, and a short option so
+   the taker is not forced to hang one into the box every time */
+function setPieceShape(type, team, x, z) {
+  const goalX = Math.sign(x || 1) * HL;
+  const att = players.filter(q => q.team === team && q.role !== 'GK' && !q.off && q !== controlled);
+  const def = players.filter(q => q.team !== team && q.role !== 'GK' && !q.off && q !== controlled);
+  const gk = players.find(q => q.team !== team && q.role === 'GK');
+  if (type === 'corner') {
+    const dir = Math.sign(goalX);
+    /* near post, far post, penalty spot, edge of the box, and one short */
+    const spots = [[-3.2, 2.4], [-3.2, -2.4], [-11, 0], [-17, 5], [-4.5, z > 0 ? 4.5 : -4.5]];
+    att.slice(0, 5).forEach((q, i) => {
+      const s2 = spots[i];
+      q.pos.set(goalX + dir * s2[0], 0, s2[1]);
+      q.vel.set(0, 0, 0);
+    });
+    def.slice(0, 5).forEach((q, i) => {
+      const s2 = spots[i];
+      q.pos.set(goalX + dir * (s2[0] + 0.9), 0, s2[1] * 0.9);
+      q.vel.set(0, 0, 0);
+    });
+    if (gk) { gk.pos.set(goalX + dir * 1.2, 0, z > 0 ? -1.4 : 1.4); gk.vel.set(0, 0, 0); }
+  } else if (type === 'goalkick') {
+    const dir = Math.sign(goalX);
+    /* two centre backs wide and high, a midfielder short, wingers on the touchlines */
+    /* distances are measured up the pitch from his own goal line */
+    const spots = [[18, 12], [18, -12], [9, 0], [26, 20], [26, -20]];
+    att.slice(0, 5).forEach((q, i) => {
+      const s2 = spots[i];
+      q.pos.set(goalX - dir * s2[0], 0, s2[1]);
+      q.vel.set(0, 0, 0);
+    });
+    def.slice(0, 5).forEach((q, i) => {
+      const s2 = spots[i];
+      q.pos.set(goalX - dir * (s2[0] - 4), 0, s2[1] * 0.85);
+      q.vel.set(0, 0, 0);
+    });
+  }
+}
+
 function beginRestart(type, team, x, z) {
   pendingOffside = null;
+  if (type === 'corner' || type === 'goalkick') setPieceShape(type, team, x, z);
   restart = { type, team, x, z, t: type === 'throw' ? 1.0 : 1.35 };
   ball.owner = null;
   ball.vel.set(0, 0, 0);
@@ -2520,7 +2589,23 @@ function runRestart(dt) {
     return;
   }
   // a throw is lofted into the nearest teammate, a corner is whipped into the box
+  // or, sometimes, played short to the man who came across
   const mate = nearestTeammate(taker);
+  if (r.type === 'corner' && Math.random() < 0.3) {
+    let short = null, sd = 1e9;
+    for (const q of players) {
+      if (q.team !== r.team || q === taker || q.off || q.role === 'GK') continue;
+      const d = q.pos.distanceTo(ball.pos);
+      if (d < sd) { sd = d; short = q; }
+    }
+    if (short && sd < 9) {
+      const dirS = new THREE.Vector3(short.pos.x - ball.pos.x, 0, short.pos.z - ball.pos.z).normalize();
+      kickInDirection(dirS, 11, 0.4, taker);
+      ball.cooldown = 0.5;
+      showHint('Short corner', 900);
+      return;
+    }
+  }
   if (r.type === 'throw') {
     const dir = mate ? new THREE.Vector3(mate.pos.x - ball.pos.x, 0, mate.pos.z - ball.pos.z).normalize()
                      : new THREE.Vector3(side(r.team), 0, 0);
