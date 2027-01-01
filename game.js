@@ -919,6 +919,7 @@ class Player {
     this.decT = Math.random() * 0.3;
     this.lastAction = 'shape';
     this._acted = false;   // one action per frame, guarded
+    this.shieldT = 0;      // a skill just pulled off: he cannot be dispossessed
     this.strike = null;  // the four-phase shot: wind up, contact, follow through, recover
     this.receiveT = 0;   // a lofted ball is on its way to him
     this.receiveAt = null;
@@ -1429,7 +1430,11 @@ function pass(p, forward, mul) {
     const open = Math.min(...players.filter(o => o.team !== p.team)
       .map(o => o.pos.distanceTo(q.pos)), 30);
     const lane = laneRisk(p.pos, q.pos);          // a man in the lane makes it a bad pass
-    let s = open * 0.9 + fwd * (forward ? 0.85 : 0.35) - Math.abs(q.pos.z - p.pos.z) * 0.15 - lane * 7;
+    /* the man he is actually pointing at gets a big say, so the ball goes where
+       he aimed instead of to whoever the numbers liked best */
+    const align = ((q.pos.x - p.pos.x) * p.facing.x + (q.pos.z - p.pos.z) * p.facing.z) / Math.max(0.5, d);
+    let s = open * 0.9 + fwd * (forward ? 0.85 : 0.35) - Math.abs(q.pos.z - p.pos.z) * 0.15 - lane * 7
+          + align * (p === controlled ? 16 : 4);
     // under pressure he looks for the safe ball, in space he looks forward
     if (press < 3.2) s += open * 0.5 - lane * 5;
     if (forward && fwd < -3) s -= 25;
@@ -1455,8 +1460,13 @@ function pass(p, forward, mul) {
   }
   const d = tgt.distanceTo(ball.pos);
   // weight the pass so it arrives with pace instead of dying short
-  const pw = THREE.MathUtils.clamp(Math.sqrt(2 * ROLL_DECEL * d) * 1.18, 8, 28) * (mul || 1);
-  ballTo(tgt, pw, forward ? 1.0 : 0.45, p);
+  const pw = THREE.MathUtils.clamp(Math.sqrt(2 * ROLL_DECEL * d) * 1.18, 10, 28) * (mul || 1);
+  ballTo(tgt, pw, forward ? 1.0 : 0.30, p);
+  /* the man it is meant for runs onto it rather than waiting for it to arrive */
+  if (best && !best.receiveT) {
+    best.receiveT = Math.max(0.25, d / Math.max(6, pw) + 0.4);
+    best.receiveAt = tgt.clone();
+  }
 }
 
 /* =========================================================
@@ -1891,13 +1901,21 @@ function thinkAI(p, dt) {
 
   /* a lofted ball is on its way to him: run onto the landing spot and take it
      down, instead of watching it land */
+  /* the kick-off taker, AI or not, stands still until the ball is played */
+  if (match.phase === 'kickoff' && !match.started && p === match.kickoffKicker) {
+    p.vel.set(0, 0, 0);
+    return;
+  }
   if (p.receiveT > 0 && !ball.owner) {
     p.receiveT = Math.max(0, p.receiveT - dt);
     const ra = p.receiveAt;
     if (ra) {
       const d = Math.hypot(ra.x - p.pos.x, ra.z - p.pos.z);
       if (d > 0.55) steerTo(p, ra.x, ra.z, 1.0, dt);
-      else p.vel.multiplyScalar(1 - Math.min(1, dt * 6));
+      else if (!ball.owner && p.pos.distanceTo(ball.pos) > 0.85 && p.pos.distanceTo(ball.pos) < 24) {
+        /* he is already where it is landing: go and meet it rather than wait */
+        steerTo(p, ball.pos.x + ball.vel.x * 0.18, ball.pos.z + ball.vel.z * 0.18, 1.0, dt);
+      } else p.vel.multiplyScalar(1 - Math.min(1, dt * 6));
       return;
     }
   }
@@ -3524,7 +3542,7 @@ const powerLabelEl = document.getElementById('powerlabel');
 const powerPctEl = document.getElementById('powerpct');
 
 const ACTION_LABEL = {
-  shoot: { tap: 'SHOT', up: 'LOB SHOT', down: 'DRIVEN SHOT', left: 'POWER SHOT', right: 'FAKE SHOT' },
+  shoot: { tap: 'SHOT', up: 'LOB SHOT', down: 'DRIVEN SHOT', left: 'FAKE SHOT', right: 'POWER SHOT' },
   pass: { tap: 'GROUND PASS', up: 'LOFTED PASS' },
   through: { tap: 'THROUGH BALL' }
 };
@@ -3584,8 +3602,8 @@ function releaseCharge(gesture) {
   if (kind === 'shoot') {
     if (g === 'down') drivenShot(controlled, mul);
     else if (g === 'up') lobShot(controlled, mul);
-    else if (g === 'left') powerShot(controlled, mul);
-    else if (g === 'right') fakeShot(controlled);
+    else if (g === 'left') fakeShot(controlled);      // swapped: left is the fake now
+    else if (g === 'right') powerShot(controlled, mul); // and right is the power shot
     else normalShot(controlled, mul);
   } else if (kind === 'pass') {
     if (g === 'up') loftedPass(controlled, mul);
@@ -3854,6 +3872,10 @@ function tackleContact(tackler, carrier) {
 }
 
 function tackleOutcome(tackler, carrier, kind) {
+  /* just pulled off a skill: the ball is his, whatever the challenge does */
+  if (carrier.shieldT > 0) return 'miss';
+  /* a keeper holding the ball in his hands cannot be challenged */
+  if (carrier.role === 'GK' && (carrier.holdTimer > 0.2 || ball.pos.y > 0.6)) return 'miss';
   const c = tackleContact(tackler, carrier);
   if (c.ballGap > 2.0 || c.gap > 3.0) return 'miss';
   /* a foot right on the ball is a clean win: that is what a well-timed challenge
@@ -3937,6 +3959,12 @@ function resolveChallenge(p) {
   /* the ball is loose by the time he gets there: if it is within his reach he has
      blocked it or stepped in front of it, otherwise he was beaten to it */
   if (!carrier) {
+    /* the skill owns the ball and he has just done it: nobody takes it here */
+    if (skill.hold && skill.p && skill.p.shieldT > 0 && skill.p.team !== p.team) {
+      p.kickCd = 0.3;
+      p.lastTackle = { gap: +p.pos.distanceTo(ball.pos).toFixed(2), ballGap: +p.pos.distanceTo(ball.pos).toFixed(2), front: 0, out: 'shielded', kind: kind };
+      return;
+    }
     const bg = p.pos.distanceTo(ball.pos);
     p.lastTackle = { gap: +bg.toFixed(2), ballGap: +bg.toFixed(2), front: 0, out: bg < 1.35 ? 'block' : 'loose', kind: kind };
     if (bg < 1.35 && ball.pos.y < 1.6) {
@@ -4010,6 +4038,10 @@ function skillBegin(name, p, dur) {
   ball.cooldown = 0.3;
   p.kickT = 0; p.touchT = 0;
   skill.count++;
+  /* a skill buys him a moment: from the instant it starts, and for a beat after
+     it ends, a challenge cannot take the ball off him. Capped at two seconds,
+     which is what he asked for. */
+  p.shieldT = Math.min(2.0, Math.max(0.9, dur + 0.5));
   skillSet(SK.SKILL_PREPARATION);
   return true;
 }
@@ -4157,19 +4189,21 @@ function updateSkill(dt) {
        rising to about waist height as it passes behind him. */
     const blend = 1 - Math.min(1, t / 0.08);
     const theta = Math.PI * 2 * easeIO(k);
-    const fwd = 0.82 * Math.cos(theta);
-    const side = 0.82 * Math.sin(theta);
-    const up = BALL_R + 0.78 * Math.sin(Math.PI * k);
+    /* the circle is wide enough to clear his body and it stays low: knee height at
+       its highest, so it reads as the ball going round him, not over him */
+    const fwd = 0.95 * Math.cos(theta);
+    const side = 0.95 * Math.sin(theta);
+    const up = BALL_R + 0.30 * Math.sin(Math.PI * k);
     if (k < 0.12) {
       skillSet(SK.SKILL_PREPARATION);
-      skillBallAt(p, 0.82, BALL_R, 0, blend);
+      skillBallAt(p, 0.95, BALL_R, 0, blend);
     } else if (k < 0.9) {
       skillSet(k < 0.5 ? SK.BALL_LIFT : SK.BALL_CONTROL);
       skillBallAt(p, fwd, up, side, 0);
     } else {
       skillSet(SK.SKILL_COMPLETION);
       const u = easeIO((k - 0.9) / 0.1);
-      skillBallAt(p, 0.82 - 0.36 * u, up, 0, 0);
+      skillBallAt(p, 0.95 - 0.45 * u, up, 0, 0);
     }
     p.vel.x = p.facing.x * 1.6; p.vel.z = p.facing.z * 1.6;
     p.flickT = Math.max(p.flickT, 0.12);
@@ -4359,6 +4393,12 @@ function updateControlled(dt) {
     if (d > 1e-5) { mx /= d; mz /= d; }           // a diagonal is never faster
   }
 
+  /* kick off: the taker stands still until he plays the ball. Movement is locked,
+     the pass is what starts the match. */
+  if (match.phase === 'kickoff' && !match.started && controlled === match.kickoffKicker) {
+    mx = 0; mz = 0;
+    controlled.vel.set(0, 0, 0);
+  }
   const sprinting = (input.sprint || keys[' ']) && (mx || mz) && controlled.stamina > 0.06;
   let sp = controlled.speed * (sprinting ? 1.42 : 1) * (0.7 + 0.3 * controlled.stamina);
 
@@ -4407,10 +4447,12 @@ function updateMatch(dt) {
     } else if (match.restartTimer <= 0) {
       /* his kick off does not start until he actually plays the ball */
       const hisKickoff = match.kickoffTeam === 1 && !match.started;
-      if (hisKickoff && !anyInput() && match.restartTimer > -15) {
+      /* it starts when he plays the ball, not when he wiggles the stick */
+      const holding = hisKickoff && match.kickoffKicker && ball.owner === match.kickoffKicker;
+      if (holding && match.restartTimer > -15) {
         if (!match.kickoffHint) {
           match.kickoffHint = true;
-          showHint(touchOn() ? 'Your kick off — move or pass to start' : 'Your kick off — move or pass to start', 4000);
+          showHint('Your kick off — pass it to start', 4000);
         }
       } else {
         match.phase = 'play';
@@ -4492,6 +4534,7 @@ function updateMatch(dt) {
       if (p.challenge) { p.challenge.t -= dt; if (p.challenge.t <= 0) resolveChallenge(p); }
       if (p.throwT > 0) p.throwT = Math.max(0, p.throwT - dt);
       if (p.emergencyCd > 0) p.emergencyCd = Math.max(0, p.emergencyCd - dt);
+      if (p.shieldT > 0) p.shieldT = Math.max(0, p.shieldT - dt);
       if (waiting) {
         // nobody moves and nobody can nick the ball before the whistle,
         // except the team running to the scorer to celebrate
