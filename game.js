@@ -2219,6 +2219,11 @@ function updateBallPhysics(dt) {
       p.holdTotal = (p.holdTotal || 0) + dt;
       if (p.holdTotal > 4) { p.holdTotal = 0; p.holdTimer = 0; keeperDistribute(p); }
     }
+  } else if (skill.hold) {
+    /* a skill owns the ball: it follows the body, and normal physics is only
+       suspended for as long as that animation runs */
+    ball.pos.copy(skill.target);
+    ball.vel.set(0, 0, 0);
   } else {
     ball.vel.y -= GRAVITY * dt;
     // the frame: a shot that hits a post comes back out, and play goes on
@@ -2300,6 +2305,7 @@ function updateKeepers(dt) {
 }
 
 function tryPossession(dt) {
+  if (skill.hold) return;          // the skill owns the ball until it hands it back
   if (ball.cooldown > 0) { ball.cooldown -= dt; }
   if (ball.owner) {
     // lose the ball if it drifts away
@@ -3496,69 +3502,263 @@ function doTackle() {
    --------------------------------------------------------- */
 let flickOwner = null, flickCollectT = 0;   // who flicked it, and when he should have caught up with it
 
-function rainbowFlick() {
-  const p = controlled;
-  if (ball.owner !== p || p.down > 0) return;
-  const dir = new THREE.Vector3(p.facing.x, 0, p.facing.z);
-  if (dir.lengthSq() < 0.001) dir.set(p.team, 0, 0);
-  dir.normalize();
-  // the nearest defender standing in his way: the ball has to clear him
-  let def = null, dd = 1e9;
-  for (const q of players) {
-    if (q.team === p.team || q.off || q.down > 0) continue;
-    const rx = q.pos.x - p.pos.x, rz = q.pos.z - p.pos.z;
-    const fwd = rx * dir.x + rz * dir.z;
-    const lat = Math.abs(-rx * dir.z + rz * dir.x);
-    const d = Math.hypot(rx, rz);
-    if (fwd > 0.3 && fwd < 8 && lat < 3.2 && d < dd) { dd = d; def = q; }
-  }
-  const carry = def ? Math.min(6.2, Math.max(2.8, dd + 1.6)) : 4.4;
-  const flight = 1.4;                          // long enough to arc over heads and come down
-  const vy = 0.5 * GRAVITY * flight;           // apex 2.4 m: over his head and the defender's
-  const vx = ((carry + 0.6) / flight) * 1.34;  // the air drag eats a third of it
+/* =========================================================
+   SKILL STATE MACHINE
+   NORMAL_DRIBBLE -> SKILL_PREPARATION -> (BALL_LIFT | BALL_CONTROL | PLAYER_ROTATION)
+   -> SKILL_COMPLETION -> BALL_RECOVERY -> NORMAL_PLAY -> NORMAL_DRIBBLE
+   One skill at a time, never two. While a skill owns the ball it is attached to
+   the body and normal physics is paused; when the skill ends the ball is always
+   back at his feet and physics is restored. Any interruption (tackle, the ball
+   taken, a move that overruns) drops straight to BALL_RECOVERY, so no state can
+   be left locked.
+   ========================================================= */
+const SK = {
+  NORMAL_DRIBBLE: 'NORMAL_DRIBBLE',
+  SKILL_PREPARATION: 'SKILL_PREPARATION',
+  BALL_LIFT: 'BALL_LIFT',
+  BALL_CONTROL: 'BALL_CONTROL',
+  PLAYER_ROTATION: 'PLAYER_ROTATION',
+  SKILL_COMPLETION: 'SKILL_COMPLETION',
+  BALL_RECOVERY: 'BALL_RECOVERY',
+  NORMAL_PLAY: 'NORMAL_PLAY'
+};
+const skill = {
+  state: SK.NORMAL_DRIBBLE, name: null, p: null, t: 0, dur: 0, hold: false,
+  from: new THREE.Vector3(), target: new THREE.Vector3(),
+  yaw0: 0, yaw1: 0, settle: 0, count: 0, dir: 1, log: []
+};
+
+function skillBusy() { return skill.state !== SK.NORMAL_DRIBBLE && skill.state !== SK.NORMAL_PLAY; }
+function skillSet(state) {
+  if (skill.state === state) return;
+  skill.state = state;
+  skill.log.push(state);
+  if (skill.log.length > 32) skill.log.shift();
+}
+
+/* start a skill. Returns false when one is already running or he does not have
+   the ball, which is what stops two skills overlapping or a double activation */
+function skillBegin(name, p, dur) {
+  if (skillBusy()) return false;
+  if (!p || ball.owner !== p || p.down > 0 || p.strike || p.air || p.off) return false;
+  skill.name = name; skill.p = p; skill.t = 0; skill.dur = dur;
+  skill.hold = false; skill.settle = 0;
+  skill.from.copy(ball.pos);
+  skill.yaw0 = Math.atan2(p.facing.z, p.facing.x);
+  skill.yaw1 = skill.yaw0;
   ball.owner = null;
   ball.lastKicker = p;
-  ball.cooldown = flight + 0.45;  // nobody can pluck it out of the air or off his toes
-  // the ball starts behind his heel, so it visibly travels from behind him to in front
-  ball.pos.set(p.pos.x - dir.x * 0.45, 0.32, p.pos.z - dir.z * 0.45);
-  ball.pos.y = 0.32;
-  ball.vel.set(dir.x * vx, vy, dir.z * vx);
-  p.flickT = 0.7;
-  p.facing.copy(dir);                          // he keeps facing the goal
-  p.autoT = flight;                            // and runs on round to collect it
-  p.autoV = { x: dir.x * (vx * 0.78), z: dir.z * (vx * 0.78) };
-  p.autoCollect = flight + 0.25;
-  flickOwner = p;
-  flickCollectT = flight + 0.05;   // he gets there as it lands, before anyone else can
-  p.vel.set(dir.x * vx, 0, dir.z * vx);
-  if (def) { def.kickCd = 0.9; def.vel.multiplyScalar(0.2); }
-  showHint('Rainbow flick', 1000);
-  sfx.kick(11);
+  ball.cooldown = 0.3;
+  p.kickT = 0; p.touchT = 0;
+  skill.count++;
+  skillSet(SK.SKILL_PREPARATION);
+  return true;
+}
+
+/* where the ball sits in the body frame: fwd metres in front, up metres off the
+   ground, side metres to his right. Blended in from where the ball actually was
+   at the start, so the first frame of the hold never snaps it. */
+function skillBallAt(p, fwd, up, side, blend) {
+  const fx = p.facing.x, fz = p.facing.z;
+  const tx = p.pos.x + fx * fwd + fz * side;
+  const tz = p.pos.z + fz * fwd - fx * side;
+  skill.target.set(tx, up, tz);
+  if (blend > 0) skill.target.lerpVectors(skill.from, skill.target, 1 - blend);
+  skill.hold = true;
+}
+
+/* end of a skill: physics back on, the ball at his feet, and a normal first
+   touch. `lost` means it was taken or he went down, so nobody is handed it. */
+function skillRelease(lost) {
+  const p = skill.p;
+  skill.hold = false;
+  skillSet(SK.BALL_RECOVERY);
+  if (p && !lost && !p.off && p.down <= 0) {
+    ball.pos.y = Math.max(BALL_R, Math.min(ball.pos.y, 1.2));
+    if (p.pos.distanceTo(ball.pos) < 2.0) {
+      giveBall(p);
+      p.touchT = 0.22;
+    }
+  }
+  skill.p = null; skill.name = null; skill.t = 0;
+  skill.settle = 0.14;
+  skillSet(SK.NORMAL_PLAY);
+}
+
+const easeIO = (k) => k < 0.5 ? 2 * k * k : 1 - Math.pow(-2 * k + 2, 2) / 2;
+
+function updateSkill(dt) {
+  if (skill.settle > 0) {
+    skill.settle = Math.max(0, skill.settle - dt);
+    if (skill.settle === 0 && skill.state === SK.NORMAL_PLAY) skillSet(SK.NORMAL_DRIBBLE);
+  }
+  if (!skill.p) return;
+  const p = skill.p;
+  /* any interruption lands here: tackled, sent off, or somebody else on the ball */
+  if (p.down > 0 || p.off || (ball.owner && ball.owner !== p)) { skillRelease(true); return; }
+  skill.t += dt;
+  const t = skill.t, d = skill.dur;
+  const k = THREE.MathUtils.clamp(t / d, 0, 1);
+  if (t > d + 0.6) { skillRelease(true); return; }        // never a locked state
+
+  if (skill.name === 'knock') {
+    /* REMOVE BG: the ball is rolled out in front of him and brought back under
+       his foot. It never leaves his control, so it can never be left behind. */
+    if (k < 0.2) {
+      skillBallAt(p, 0.45, BALL_R, 0, 1);
+    } else if (k < 0.5) {
+      const u = easeIO((k - 0.2) / 0.3);
+      skillSet(SK.BALL_CONTROL);
+      skillBallAt(p, 0.45 + 0.85 * u, BALL_R, 0, 0);
+    } else if (k < 0.72) {
+      skillBallAt(p, 1.30, BALL_R, 0, 0);
+      skillSet(SK.BALL_CONTROL);
+    } else {
+      const u = easeIO((k - 0.72) / 0.28);
+      skillSet(SK.SKILL_COMPLETION);
+      skillBallAt(p, 1.30 - 0.82 * u, BALL_R, 0, 0);
+    }
+    const sp = k < 0.2 ? 0.6 : k < 0.5 ? 1.9 : k < 0.72 ? 2.6 : 0.9;
+    p.vel.x = p.facing.x * sp; p.vel.z = p.facing.z * sp;
+  } else if (skill.name === 'spin') {
+    /* the roulette: he turns through the full half circle with the ball glued to
+       his foot, and the ball swings round with him instead of being left behind */
+    skillSet(SK.PLAYER_ROTATION);
+    const u = easeIO(k);
+    const yaw = skill.yaw0 + Math.PI * u;
+    p.facing.set(Math.cos(yaw), 0, Math.sin(yaw));
+    p.spinT = 0.4 * (1 - k);                 // the mesh keeps the turn it already animates
+    skillBallAt(p, 0.52, BALL_R, 0.34 * Math.sin(Math.PI * u), 1 - Math.min(1, t / 0.08));
+    const sp = 2.6 * (1 - 0.55 * k);
+    p.vel.x = p.facing.x * sp; p.vel.z = p.facing.z * sp;
+    if (k >= 1) skillSet(SK.SKILL_COMPLETION);
+  } else if (skill.name === 'lift') {
+    /* knock-up: the ball rises in front of him to above his head, he tracks it,
+       then it comes back down to his feet. No teleporting: every frame is a
+       point on one smooth path, blended in from the ball's real position. */
+    const blend = 1 - Math.min(1, t / 0.08);
+    if (k < 0.16) {
+      skillBallAt(p, 0.45, BALL_R, 0, blend);
+    } else if (k < 0.52) {
+      const u = easeIO((k - 0.16) / 0.36);
+      skillSet(SK.BALL_LIFT);
+      skillBallAt(p, 0.45 + 0.06 * u, BALL_R + 1.86 * u, 0, 0);
+    } else if (k < 0.64) {
+      skillSet(SK.BALL_CONTROL);
+      skillBallAt(p, 0.51, 2.08, 0, 0);      // above his head, in front of him
+    } else {
+      const u = easeIO((k - 0.64) / 0.36);
+      skillSet(SK.SKILL_COMPLETION);
+      skillBallAt(p, 0.51 - 0.09 * u, 2.08 - 1.80 * u, 0, 0);
+    }
+    p.vel.x *= 0.86; p.vel.z *= 0.86;
+    p.flickT = Math.max(p.flickT, 0.12);
+  } else if (skill.name === 'roll') {
+    /* ball roll: the sole rolls the ball across his body and he steps after it.
+       The ball never leaves the foot: it slides sideways and comes back to 0.35 m */
+    const u = easeIO(Math.min(1, k / 0.55));
+    const back = easeIO(Math.max(0, (k - 0.55) / 0.45));
+    skillSet(k < 0.15 ? SK.SKILL_PREPARATION : SK.BALL_CONTROL);
+    skillBallAt(p, 0.46, BALL_R, skill.dir * (0.95 * u - 0.45 * back), 1 - Math.min(1, t / 0.08));
+    p.vel.x = p.facing.x * 1.4 + p.facing.z * skill.dir * 1.6;
+    p.vel.z = p.facing.z * 1.4 - p.facing.x * skill.dir * 1.6;
+  } else if (skill.name === 'stepover') {
+    /* step over: the foot swings over the ball without touching it, the defender
+       buys it, and then the ball is pushed the other way and he accelerates */
+    if (k < 0.55) {
+      skillSet(SK.SKILL_PREPARATION);
+      skillBallAt(p, 0.52, BALL_R, 0, 1 - Math.min(1, t / 0.08));
+      p.kickT = Math.max(p.kickT, 0.18);        // the leg swings across the ball
+      p.vel.x *= 0.7; p.vel.z *= 0.7;
+    } else {
+      const u = easeIO((k - 0.55) / 0.45);
+      skillSet(SK.SKILL_COMPLETION);
+      skillBallAt(p, 0.52 + 0.5 * u, BALL_R, -skill.dir * 0.75 * u, 0);
+      const sp = 1.2 + 3.4 * u;
+      p.vel.x = p.facing.x * sp + p.facing.z * -skill.dir * 2.2 * u;
+      p.vel.z = p.facing.z * sp - p.facing.x * -skill.dir * 2.2 * u;
+    }
+  } else if (skill.name === 'dragback') {
+    /* drag back: sole on top of the ball, rolled back past his standing foot while
+       he turns, and he moves off the other way with it still at his feet */
+    const u = easeIO(k);
+    const yaw = skill.yaw0 + Math.PI * u;
+    p.facing.set(Math.cos(yaw), 0, Math.sin(yaw));
+    p.spinT = 0.4 * (1 - k);
+    skillSet(k < 0.2 ? SK.SKILL_PREPARATION : k < 0.75 ? SK.BALL_CONTROL : SK.SKILL_COMPLETION);
+    skillBallAt(p, 0.5 - 0.95 * Math.sin(Math.PI * Math.min(1, k / 0.8)), BALL_R,
+      0.18 * skill.dir * Math.sin(Math.PI * k), 1 - Math.min(1, t / 0.08));
+    const sp = 1.0 + 1.8 * u;
+    p.vel.x = p.facing.x * sp; p.vel.z = p.facing.z * sp;
+  } else if (skill.name === 'rainbow') {
+    /* rainbow: the ball is rolled up his leg and flicked over his own head, then
+       he leans forward and runs onto it. It stays attached the whole way, so it
+       can never be left floating or behind him */
+    const blend = 1 - Math.min(1, t / 0.08);
+    if (k < 0.22) {
+      skillSet(SK.SKILL_PREPARATION);
+      skillBallAt(p, 0.42, BALL_R, 0, blend);
+    } else if (k < 0.58) {
+      const u = easeIO((k - 0.22) / 0.36);
+      skillSet(SK.BALL_LIFT);
+      skillBallAt(p, 0.42 + 0.5 * u, BALL_R + 2.15 * u, 0, 0);
+    } else if (k < 0.72) {
+      skillSet(SK.BALL_CONTROL);
+      skillBallAt(p, 0.95, 2.35, 0, 0);
+    } else {
+      const u = easeIO((k - 0.72) / 0.28);
+      skillSet(SK.SKILL_COMPLETION);
+      skillBallAt(p, 0.95 + 0.55 * u, 2.35 - 2.05 * u, 0, 0);
+    }
+    p.vel.x = p.facing.x * (1.4 + 2.0 * k); p.vel.z = p.facing.z * (1.4 + 2.0 * k);
+    p.flickT = Math.max(p.flickT, 0.12);
+  }
+  if (k >= 1 && skill.state !== SK.NORMAL_PLAY) skillRelease(false);
+}
+
+function skillRoll(dir) {
+  if (!skillBegin('roll', controlled, 0.5)) return;
+  skill.dir = dir;
+  showHint('Ball roll', 800);
+  sfx.kick(6);
+}
+function skillStepOver(dir) {
+  if (!skillBegin('stepover', controlled, 0.62)) return;
+  skill.dir = dir;
+  showHint('Step over', 800);
+  sfx.kick(5);
+}
+function skillDragBack(dir) {
+  if (!skillBegin('dragback', controlled, 0.7)) return;
+  skill.dir = dir;
+  showHint('Drag back', 800);
+  sfx.kick(5);
+}
+function skillRainbow() {
+  if (!skillBegin('rainbow', controlled, 1.0)) return;
+  showHint('Rainbow', 900);
+  sfx.kick(9);
+}
+
+function rainbowFlick() {
+  skillRainbow();
+}
+
+function knockUp() {
+  if (!skillBegin('lift', controlled, 1.15)) return;
+  showHint('Knock up', 900);
+  sfx.kick(9);
 }
 
 function spinTurn() {
-  const p = controlled;
-  if (ball.owner !== p || p.down > 0) return;
-  p.facing.multiplyScalar(-1);
-  p.spinT = 0.4;
-  p.vel.set(p.facing.x * 6.5, 0, p.facing.z * 6.5);
-  showHint('Spin', 900);
+  if (!skillBegin('spin', controlled, 0.62)) return;
+  showHint('Roulette', 900);
   sfx.kick(5);
 }
 
 function knockForward() {
-  const p = controlled;
-  if (ball.owner !== p || p.down > 0) return;
-  const dir = new THREE.Vector3(p.facing.x, 0, p.facing.z);
-  if (dir.lengthSq() < 0.001) dir.set(p.team, 0, 0);
-  dir.normalize();
-  ball.owner = null;
-  ball.lastKicker = p;
-  ball.cooldown = 0.26;
-  ball.pos.set(p.pos.x + dir.x * 0.5, BALL_R, p.pos.z + dir.z * 0.5);
-  ball.vel.set(dir.x * 10.5, 0.15, dir.z * 10.5);
-  p.vel.set(dir.x * 8.6, 0, dir.z * 8.6);
-  showHint('Knock on', 800);
+  if (!skillBegin('knock', controlled, 0.85)) return;
+  showHint('Ball roll', 900);
   sfx.kick(6);
 }
 
@@ -3576,10 +3776,18 @@ pitchEl.addEventListener('pointerup', (e) => {
   const dx = e.clientX - swipe.x0, dy = e.clientY - swipe.y0;
   const dt = (performance.now() - swipe.t0) / 1000;
   const dist = Math.hypot(dx, dy);
-  if (dist < 14 && dt < 0.4) { knockForward(); return; }
+  if (dist < 14 && dt < 0.4) { knockForward(); return; }      // REMOVE BG: roll and recover
   if (dist < 40 || dt > 0.8) return;
-  if (dy < -Math.abs(dx) * 0.7) rainbowFlick();
-  else if (dy > Math.abs(dx) * 0.7) spinTurn();
+  /* one swipe, seven skills: the angle of the swipe picks the move */
+  const ang = Math.atan2(-dy, dx) * 180 / Math.PI;             // 90 = straight up
+  if (ang >= 60 && ang <= 120) rainbowFlick();                 // up
+  else if (ang > 120 && ang < 160) skillStepOver(1);           // up-left
+  else if (ang > 20 && ang <= 60) skillStepOver(-1);           // up-right
+  else if (ang >= -60 && ang < -20) skillDragBack(-1);         // down-right
+  else if (ang > -120 && ang < -60) skillDragBack(1);          // down-left
+  else if (ang >= -20 && ang <= 20) skillRoll(-1);             // right
+  else if (ang >= 160 || ang <= -160) skillRoll(1);            // left
+  else if (ang > -160 && ang < -120) spinTurn();               // straight down
 });
 
 window.addEventListener('keydown', (e) => {
@@ -3598,6 +3806,10 @@ window.addEventListener('keydown', (e) => {
   if (k === 'r') rainbowFlick();
   if (k === 't') spinTurn();
   if (k === 'g') knockForward();
+  if (k === 'y') skillRoll(1);
+  if (k === 'h') skillDragBack(1);
+  if (k === 'u') skillStepOver(1);
+  if (k === 'i') knockUp();
   if (k === 'e') doTackle();
   if (k === 'p') togglePause();
   if (k === 'c') cycleCamera();
@@ -3771,6 +3983,7 @@ function updateMatch(dt) {
   if (active) {
     if (controlled.down > 0) switchPlayer();
     updateControlled(dt);
+    updateSkill(dt);            // the skill owns the ball and his feet while it runs
     updateKeepers(dt);
     updateReferee(dt);
     const waiting = (match.phase === 'kickoff' && !match.started) || match.celebrating;
@@ -4631,6 +4844,7 @@ window.__fb = {
   startMatch, startIntro, goMenu,
   pass, shoot, clearBall, giveBall, doTackle, hardTackle, switchPlayer, updateMode, airStrike,
   normalShot, drivenShot, lobShot, powerShot, fakeShot, loftedPass, loftedTarget, classifyGesture,
+  skill, SK, skillBusy, skillRoll, skillStepOver, skillDragBack, skillRainbow, knockUp, spinTurn, knockForward, rainbowFlick,
   get charge() { return charge; }, get powerEl() { return powerEl; }, startCharge, releaseCharge,
   awardPenalty, beginRestart, armSwipeKick, strikeSetPiece, get swipeKick() { return swipeKick; },
   offsideBlocker, get offsideExempt() { return offsideExempt; },
