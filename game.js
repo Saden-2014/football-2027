@@ -914,6 +914,7 @@ class Player {
     this.kickT = 0;      // kicking leg animation
     this.throwT = 0;     // a keeper who has just thrown it out cannot catch his own throw
     this.emergencyCd = 0;  // last-ditch challenge cooldown
+    this.challenge = null; // a lunge that has not resolved yet
     this.strike = null;  // the four-phase shot: wind up, contact, follow through, recover
     this.receiveT = 0;   // a lofted ball is on its way to him
     this.receiveAt = null;
@@ -3610,7 +3611,7 @@ function tackleContact(tackler, carrier) {
   const sideDot = (ax * fz - az * fx) / gap;      // which shoulder he came over
   const ballGap = Math.hypot(ball.pos.x - tackler.pos.x, ball.pos.z - tackler.pos.z);
   let quality = THREE.MathUtils.clamp(1 - (ballGap - 0.45) / 1.9, 0, 1);
-  quality *= front > -0.25 ? 1 : 0.75;            // through the back of him is harder
+  quality *= front > -0.25 ? 1 : 0.45;            // through the back of him is a foul risk, not a win
   quality *= THREE.MathUtils.clamp(1.15 - gap * 0.10, 0.35, 1);
   return { front: front, side: sideDot, gap: gap, ballGap: ballGap, quality: quality };
 }
@@ -3620,7 +3621,7 @@ function tackleOutcome(tackler, carrier, kind) {
   if (c.ballGap > 2.0 || c.gap > 3.0) return 'miss';
   /* a foot right on the ball is a clean win: that is what a well-timed challenge
      should feel like, and it is what stops tackling feeling like a lottery */
-  if (c.ballGap < 0.8 && c.gap < 2.1 && c.front > -0.3) return 'win';
+  if (c.ballGap < 0.8 && c.gap < 2.1 && c.front > -0.15) return 'win';
   const edge = c.quality * (kind === 'slide' ? 1.1 : 1) + (tackler === controlled ? 0.06 : 0);
   const roll = Math.random() * 0.7;
   if (edge > 0.40 + roll) return 'win';
@@ -3649,25 +3650,44 @@ function deflectBall(tackler, carrier, c) {
   sfx.kick(Math.max(6, speed * 0.6));
 }
 
-function doTackle() {
-  const p = controlled;
-  if (p.down > 0 || p.slideT > 0 || p.tackleCd > 0) return;
-  p.tackleCd = 0.6;
-  p.lungeT = 0.34;                          // the leg goes out, then comes back
-  const dir = new THREE.Vector3(ball.pos.x - p.pos.x, 0, ball.pos.z - p.pos.z);
-  if (dir.lengthSq() > 0.001) dir.normalize();
-  p.vel.addScaledVector(dir, 4.5);          // a step in, not a charge
+/* the challenge is not resolved on the key press: he steps in towards where the
+   ball will be, and the contact is read when his foot actually arrives. That is
+   what makes a front-on tackle land on a carrier who is running past him. */
+function startChallenge(p, kind) {
+  if (!p || p.down > 0 || p.off || p.challenge) return false;
+  const carrier = ball.owner;
+  const aim = new THREE.Vector3(ball.pos.x, 0, ball.pos.z);
+  if (carrier && carrier.team !== p.team) {
+    aim.addScaledVector(carrier.vel, 0.16);      // lead him by where the ball is going
+  }
+  const dir = aim.clone().sub(p.pos);
+  dir.y = 0;
+  const d = dir.length() || 1;
+  dir.normalize();
+  const step = Math.min(8.0, 3.4 + d * 2.4);
+  p.vel.x = dir.x * step;
+  p.vel.z = dir.z * step;
+  p.facing.copy(dir);
+  p.lungeT = 0.34;
+  p.challenge = { t: kind === 'slide' ? 0.10 : 0.16, kind: kind };
+  return true;
+}
+
+function resolveChallenge(p) {
+  const kind = (p.challenge && p.challenge.kind) || 'stand';
+  p.challenge = null;
   const carrier = ball.owner;
   if (carrier && carrier.team !== p.team) {
     const c = tackleContact(p, carrier);
-    const out = tackleOutcome(p, carrier, 'stand');
+    const out = tackleOutcome(p, carrier, kind);
+    p.lastTackle = { gap: +c.gap.toFixed(2), ballGap: +c.ballGap.toFixed(2), front: +c.front.toFixed(2), out: out, kind: kind };
     if (out === 'win' && c.ballGap <= 1.9) {
       giveBall(p);
-      carrier.down = 0.95; carrier.vel.set(0, 0, 0); carrier.kickCd = 0.7;
-      showHint('Tackle won', 800);
+      carrier.down = kind === 'slide' ? 1.1 : 0.95;
+      carrier.vel.set(0, 0, 0);
+      carrier.kickCd = 0.7;
+      showHint(kind === 'slide' ? 'Hard tackle won' : 'Tackle won', 800);
     } else if (out !== 'miss') {
-      /* he got a foot in but not through it, or the ball was outside his reach
-         when the challenge landed: it comes off him instead of changing hands */
       deflectBall(p, carrier, c);
       showHint('Ball away', 700);
       if (c.front < -0.25 && Math.random() < 0.3) { p.tackleCd = 0.9; p.kickCd = 0.3; }
@@ -3677,7 +3697,25 @@ function doTackle() {
     }
     return;
   }
-  if (!carrier && p.pos.distanceTo(ball.pos) < 2.0) giveBall(p);
+  /* the ball is loose by the time he gets there: if it is within his reach he has
+     blocked it or stepped in front of it, otherwise he was beaten to it */
+  if (!carrier) {
+    const bg = p.pos.distanceTo(ball.pos);
+    p.lastTackle = { gap: +bg.toFixed(2), ballGap: +bg.toFixed(2), front: 0, out: bg < 1.35 ? 'block' : 'loose', kind: kind };
+    if (bg < 1.35 && ball.pos.y < 1.6) {
+      giveBall(p);
+      showHint('Blocked', 700);
+    } else {
+      p.kickCd = 0.3;
+    }
+  }
+}
+
+function doTackle() {
+  const p = controlled;
+  if (p.down > 0 || p.slideT > 0 || p.tackleCd > 0 || p.challenge) return;
+  p.tackleCd = 0.6;
+  startChallenge(p, 'stand');
 }
 
 /* ---------------------------------------------------------
@@ -4035,6 +4073,9 @@ function readKeyboard(dt) {
    --------------------------------------------------------- */
 function updateControlled(dt) {
   if (controlled.off) switchPlayer();
+  /* a challenge in flight owns his feet: he is already stepping into the ball and
+     the stick must not cancel that step before the foot arrives */
+  if (controlled.challenge) return;
   if (controlled.autoT > 0) {
     controlled.autoT = Math.max(0, controlled.autoT - dt);
     const moved = Math.hypot(input.x, input.y) > 0.25 || keys['w'] || keys['a'] || keys['s'] || keys['d'];
@@ -4211,6 +4252,7 @@ function updateMatch(dt) {
         if (p.air.t >= A.end) p.air = null;
       }
       if (p.tackleCd > 0) p.tackleCd -= dt;
+      if (p.challenge) { p.challenge.t -= dt; if (p.challenge.t <= 0) resolveChallenge(p); }
       if (p.throwT > 0) p.throwT = Math.max(0, p.throwT - dt);
       if (p.emergencyCd > 0) p.emergencyCd = Math.max(0, p.emergencyCd - dt);
       if (waiting) {
@@ -5071,7 +5113,7 @@ window.__fb = {
   startMatch, startIntro, goMenu,
   pass, shoot, clearBall, giveBall, doTackle, hardTackle, switchPlayer, updateMode, airStrike,
   normalShot, drivenShot, lobShot, powerShot, fakeShot, loftedPass, loftedTarget, classifyGesture,
-  tackleContact, tackleOutcome, deflectBall, clearBallFor, clearAway,
+  tackleContact, tackleOutcome, deflectBall, clearBallFor, clearAway, startChallenge, resolveChallenge,
   skill, SK, skillBusy, skillRoll, skillStepOver, skillDragBack, skillRainbow, knockUp, spinTurn, knockForward, rainbowFlick,
   get charge() { return charge; }, get powerEl() { return powerEl; }, startCharge, releaseCharge,
   awardPenalty, beginRestart, armSwipeKick, strikeSetPiece, get swipeKick() { return swipeKick; },
