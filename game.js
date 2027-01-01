@@ -915,6 +915,10 @@ class Player {
     this.throwT = 0;     // a keeper who has just thrown it out cannot catch his own throw
     this.emergencyCd = 0;  // last-ditch challenge cooldown
     this.challenge = null; // a lunge that has not resolved yet
+    this.dec = null;       // what the decision layer told him to do this interval
+    this.decT = Math.random() * 0.3;
+    this.lastAction = 'shape';
+    this._acted = false;   // one action per frame, guarded
     this.strike = null;  // the four-phase shot: wind up, contact, follow through, recover
     this.receiveT = 0;   // a lofted ball is on its way to him
     this.receiveAt = null;
@@ -1185,7 +1189,12 @@ const match = {
   subsUsed: 0,            // three changes a match
   clips: [],              // recorded goal clips, oldest first, for the highlights reel
   replayClip: null, replayDelay: 0, replayCap: '',
-  stats: { shotsH: 0, shotsA: 0, foulsH: 0, foulsA: 0, cardsH: 0, cardsA: 0, possH: 0, possA: 0 }
+  stats: { shotsH: 0, shotsA: 0, foulsH: 0, foulsA: 0, cardsH: 0, cardsA: 0, possH: 0, possA: 0 },
+  decisions: [],         // recent defensive decisions, newest last: {t, num, team, action, why}
+  decConflicts: 0,       // must stay 0: a player never runs two actions at once
+  gkRestart: false,      // the keeper is on a goal kick, so a short one is on
+  gkShorts: 0, gkLongs: 0,   // how many goal kicks went short / long
+  lastGk: null           // { short, to, dist } for the last one
 };
 
 let pendingOffside = null;
@@ -1664,7 +1673,53 @@ function keeperDistribute(gk) {
   if (match.phase === 'play') showHint('Keeper throws it out', 900);
 }
 
+/* A goal kick he can play short: a defender or midfielder showing for it with
+   room, rolled along the ground so it can be received. If nobody shows, he
+   falls back to throwing it long. */
+function keeperGoalKick(gk) {
+  let best = null, bestScore = -1e9;
+  const dir = side(gk.team);
+  for (const q of players) {
+    if (q.team !== gk.team || q === gk || q.off || q.down > 0 || q.role === 'GK') continue;
+    const d = q.pos.distanceTo(gk.pos);
+    if (d < 7 || d > 24) continue;
+    const fwd = (q.pos.x - gk.pos.x) * dir;
+    if (fwd < 2) continue;                     // never square across his own goal
+    const open = Math.min(...players.filter(o => o.team !== gk.team)
+      .map(o => o.pos.distanceTo(q.pos)), 30);
+    if (open < 4.5) continue;                  // marked, so not the short one
+    const sc = open * 1.2 - d * 0.25 + fwd * 0.2;
+    if (sc > bestScore) { bestScore = sc; best = q; }
+  }
+  if (!best) return false;
+  const lead = new THREE.Vector3(best.pos.x + best.vel.x * 0.35, 0, best.pos.z + best.vel.z * 0.35);
+  const dist = gk.pos.distanceTo(lead);
+  const pw = THREE.MathUtils.clamp(dist * 1.05, 9, 20);
+  ballTo(lead, pw, 0.35, gk);                  // along the ground, a pass not a hoof
+  gk.throwT = 1.0;
+  gk.kickT = 0.3;
+  gk.holdTotal = 0;
+  best.receiveT = Math.max(best.receiveT || 0, dist / Math.max(6, pw) + 0.6);
+  best.receiveAt = lead.clone();
+  match.lastTouchTeam = gk.team;
+  match.lastGk = { short: true, to: best.num, role: best.role, dist: +gk.pos.distanceTo(best.pos).toFixed(1) };
+  showHint('Short goal kick', 1000);
+  return true;
+}
+
+/* how a keeper lets go of it: short off a goal kick when it is on, otherwise
+   the long throw he already had */
+function keeperRelease(gk) {
+  const short = match.gkRestart && Math.random() < 0.55 && keeperGoalKick(gk);
+  match.gkRestart = false;
+  if (short) { match.gkShorts++; return; }
+  match.gkLongs++;
+  match.lastGk = { short: false, to: null, role: null, dist: null };
+  keeperDistribute(gk);
+}
+
 function giveBall(p) {
+  if (p.role === 'GK') match.gkRestart = false;   // a catch is not a goal kick
   ball.owner = p;
   ball.vel.set(0, 0, 0);
   ball.pos.y = BALL_R;
@@ -1696,6 +1751,101 @@ function nearestToBall(team, exclude) {
   return best;
 }
 
+/* ---------------------------------------------------------
+   THE DEFENSIVE DECISION
+   One place decides what a defender does next: tackle, intercept,
+   block, clear, or hold shape. Every AI player re-decides on a short
+   staggered timer, and only the winner of that decision runs, so a
+   block and a tackle never fight over the same man. The shape work
+   underneath is untouched: anything the decision does not cover falls
+   through to the formation block at the bottom of thinkAI.
+   --------------------------------------------------------- */
+const DEC_EVERY = 0.30;
+
+/* where a moving ball can be met, and whether he can get there in time */
+function ballMeeting(p, vx, vz, maxT) {
+  const vv = vx * vx + vz * vz;
+  if (vv < 0.01) return null;
+  const px = ball.pos.x - p.pos.x, pz = ball.pos.z - p.pos.z;
+  const tc = -(px * vx + pz * vz) / vv;         // time of closest approach
+  const t = THREE.MathUtils.clamp(tc, 0, maxT);
+  const bx = ball.pos.x + vx * t, bz = ball.pos.z + vz * t;
+  const d = Math.hypot(bx - p.pos.x, bz - p.pos.z);
+  return { t: t, x: bx, z: bz, d: d, ok: d <= p.speed * t + 0.4 };
+}
+
+/* only one man commits to the carrier: the best placed of those close enough */
+function bestChallenger(team, carrier) {
+  let best = null, bs = 1e9;
+  for (const q of players) {
+    if (q.team !== team || q.role === 'GK' || q.off || q.down > 0 || q.tackleCd > 0 || q.challenge) continue;
+    const gap = q.pos.distanceTo(carrier.pos);
+    if (gap > 4.6) continue;
+    const c = tackleContact(q, carrier);
+    if (!(c.front > -0.15 || gap < 1.3)) continue;
+    const s = gap - c.front * 0.9 - (c.ballGap < 1.2 ? 0.8 : 0);
+    if (s < bs) { bs = s; best = q; }
+  }
+  return best;
+}
+
+function decideDefence(p) {
+  const ownGoalX = -side(p.team) * HL;
+  const bsp = Math.hypot(ball.vel.x, ball.vel.z);
+  const owner = ball.owner;
+
+  if (owner === p) {
+    const pressure = Math.min(...players.filter(o => o.team !== p.team).map(o => o.pos.distanceTo(p.pos)), 20);
+    const deep = Math.abs(p.pos.x - ownGoalX) < 34;
+    if (deep && pressure < 4.2) {
+      return { action: 'clear', why: 'closed down ' + pressure.toFixed(1) + ' m, ' + Math.round(Math.abs(p.pos.x - ownGoalX)) + ' m from our goal' };
+    }
+    return { action: 'onball', why: 'in possession' };
+  }
+
+  /* a shot on its way at our goal: can he get into its path before it passes? */
+  if (!owner && bsp > 10 && ball.vel.x * -side(p.team) > 0) {
+    const m = ballMeeting(p, ball.vel.x, ball.vel.z, 1.4);
+    if (m && m.ok && m.d < 18) {
+      return { action: 'block', why: 'shot at ' + Math.round(bsp) + ' m/s, meets its path ' + m.d.toFixed(1) + ' m away in ' + m.t.toFixed(2) + ' s' };
+    }
+  }
+
+  /* a pass crossing his zone: can he cut it out? */
+  if (!owner && bsp > 4 && bsp <= 14) {
+    const m = ballMeeting(p, ball.vel.x, ball.vel.z, 1.6);
+    if (m && m.ok && m.d < 9 && m.t > 0.05) {
+      return { action: 'intercept', why: 'pass at ' + Math.round(bsp) + ' m/s crosses ' + m.d.toFixed(1) + ' m in front of him' };
+    }
+  }
+
+  if (owner && owner.team !== p.team) {
+    const carrier = owner;
+    const gap = p.pos.distanceTo(carrier.pos);
+    const c = tackleContact(p, carrier);
+    if (gap < 4.6 && (c.front > -0.15 || gap < 1.3) && bestChallenger(p.team, carrier) === p) {
+      const ang = c.front > 0.45 ? 'front-on' : c.front > -0.15 ? 'side-on' : 'from behind';
+      return { action: 'tackle', why: 'carrier ' + gap.toFixed(1) + ' m away, ' + ang + ', ball ' + c.ballGap.toFixed(1) + ' m from his foot' };
+    }
+    if (nearestToBall(p.team) === p) return { action: 'press', why: 'nearest to the carrier, closing him down' };
+    return { action: 'shape', why: 'holding the block' };
+  }
+
+  if (!owner && nearestToBall(p.team) === p) return { action: 'press', why: 'nearest to a loose ball' };
+  return { action: 'shape', why: 'holding the block' };
+}
+
+/* one action per player per frame, and the log that proves it */
+function commit(p, action) {
+  if (p._acted) match.decConflicts++;
+  p._acted = true;
+  if (p.lastAction !== action) {
+    p.lastAction = action;
+    match.decisions.push({ t: +match.clock.toFixed(2), num: p.num, team: p.team, action: action, why: (p.dec && p.dec.why) || '' });
+    if (match.decisions.length > 80) match.decisions.shift();
+  }
+}
+
 function thinkAI(p, dt) {
   if (p.down > 0 || p.off) return;
   if (p.celebrateT > 0) {
@@ -1711,6 +1861,11 @@ function thinkAI(p, dt) {
     return;
   }
   p.thinkTimer -= dt;
+  /* one decision per defender per short interval, staggered so they do not all
+     re-think on the same frame */
+  p._acted = false;
+  p.decT -= dt;
+  if (p.decT <= 0) { p.decT = DEC_EVERY * (0.85 + Math.random() * 0.3); p.dec = decideDefence(p); }
   const myGoal = side(p.team) === 1 ? goalHome : goalAway;
   const ownGoal = side(p.team) === 1 ? goalAway : goalHome;
 
@@ -1750,9 +1905,11 @@ function thinkAI(p, dt) {
     // on the ball
     const distGoal = p.pos.distanceTo(myGoal);
     const pressure = Math.min(...players.filter(o => o.team !== p.team).map(o => o.pos.distanceTo(p.pos)), 20);
-    /* in his own third and closed down: get rid of it, properly, up the pitch */
+    /* in his own third and closed down: the decision layer has already called
+       it, so get rid of it properly, up the pitch */
     const ownGoalX = -side(p.team) * HL;
-    if (p.team === -1 && Math.abs(p.pos.x - ownGoalX) < 34 && pressure < 4.5 && Math.random() < dt * 2.4) {
+    if (p.dec && p.dec.action === 'clear' && p.kickCd <= 0) {
+      commit(p, 'clear');
       if (clearBallFor(p)) return;
     }
     const range = p.team === -1 ? DIFF.shootRange : 26;
@@ -1771,38 +1928,29 @@ function thinkAI(p, dt) {
     if (ad < 1.45 && Math.random() < dt * 5) { if (airStrike(p, 0.9)) return; }
   }
 
-  /* a shot on its way at our goal: every defender near its path gets across to
-     block it, not just the nearest man */
-  if (!ball.owner && !p.air && !p.strike) {
-    const bsp = Math.hypot(ball.vel.x, ball.vel.z);
-    const atOurGoal = ball.vel.x * -side(p.team) > 0;
-    if (bsp > 10 && atOurGoal) {
-      const d = Math.hypot(ball.pos.x - p.pos.x, ball.pos.z - p.pos.z);
-      if (d < 18) {
-        const lead = Math.min(0.9, d / Math.max(6, p.speed));
-        const bx = ball.pos.x + ball.vel.x * lead, bz = ball.pos.z + ball.vel.z * lead;
-        steerTo(p, bx, bz, 1.12, dt);
-        return;
-      }
-    }
-    /* a pass travelling across the pitch: cut the lane rather than chase the ball */
-    if (bsp > 4 && bsp <= 12 && p.role !== 'GK') {
-      const px = ball.pos.x - p.pos.x, pz = ball.pos.z - p.pos.z;
-      const vlen = bsp || 1;
-      const t = Math.max(0, Math.min(1.4, (px * ball.vel.x + pz * ball.vel.z) / (vlen * vlen)));
-      const cx = ball.pos.x + ball.vel.x * t, cz = ball.pos.z + ball.vel.z * t;
-      const cut = Math.hypot(cx - p.pos.x, cz - p.pos.z);
-      if (cut < 9 && t > 0.05) {
-        steerTo(p, cx, cz, 1.05, dt);
-        return;
-      }
-    }
+  /* ONE ACTION AT A TIME. The decision layer has already chosen between tackle,
+     intercept, block, clear and holding shape; only the chosen one runs here. */
+  const dec = p.dec || { action: 'shape', why: 'holding the block' };
+
+  if (dec.action === 'block') {
+    commit(p, 'block');
+    const m = ballMeeting(p, ball.vel.x, ball.vel.z, 1.4);
+    if (m) steerTo(p, m.x, m.z, 1.12, dt);
+    else steerTo(p, ball.pos.x, ball.pos.z, 1.02, dt);
+    return;
   }
 
-  const chaser = nearestToBall(p.team);
-  if (chaser === p && (!ball.owner || ball.owner.team !== p.team)) {
-    /* press the ball, but run to where it is going rather than where it is: that
-       is the interception and the block, without a separate system for either */
+  if (dec.action === 'intercept') {
+    commit(p, 'intercept');
+    const m = ballMeeting(p, ball.vel.x, ball.vel.z, 1.6);
+    if (m) steerTo(p, m.x, m.z, 1.06, dt);
+    else steerTo(p, ball.pos.x, ball.pos.z, 1.0, dt);
+    return;
+  }
+
+  if (dec.action === 'tackle' || dec.action === 'press') {
+    commit(p, dec.action);
+    /* press the ball, but run to where it is going rather than where it is */
     let tx = ball.pos.x, tz = ball.pos.z;
     const ballSp = Math.hypot(ball.vel.x, ball.vel.z);
     if (ballSp > 4) {
@@ -1812,8 +1960,9 @@ function thinkAI(p, dt) {
       tz += ball.vel.z * lead;
     }
     steerTo(p, tx, tz, p.team === -1 ? 1.06 * DIFF.press : 1.06, dt);
-    // tackle attempt
-    if (ball.owner && ball.owner.team !== p.team && p.pos.distanceTo(ball.owner.pos) < 1.6) {
+    if (dec.action !== 'tackle') return;
+    // the committed challenge: he is the one man who has chosen to go in
+    if (ball.owner && ball.owner.team !== p.team && p.pos.distanceTo(ball.owner.pos) < 1.75) {
       const victim = ball.owner;
       const gapX = victim.pos.x - p.pos.x, gapZ = victim.pos.z - p.pos.z;
       const gap = Math.max(0.3, Math.hypot(gapX, gapZ));
@@ -1861,6 +2010,7 @@ function thinkAI(p, dt) {
     return;
   }
 
+  if (dec.action === 'shape') commit(p, 'shape');
   const t = p.formationTarget(_v1);
   // support runs when our team has the ball
   if (ball.owner && ball.owner.team === p.team) {
@@ -2283,11 +2433,11 @@ function updateBallPhysics(dt) {
          stays there through the close-up instead of sitting at his feet */
       const lift = Math.min(1, p.holdTimer * 5);
       ball.pos.set(p.pos.x + fx * 0.30, BALL_R + lift * 1.15, p.pos.z + fz * 0.30);
-      if (p.holdTimer > (match.saveCam > 0 ? 1.9 : 1.0)) { p.holdTimer = 0; keeperDistribute(p); }
+      if (p.holdTimer > (match.saveCam > 0 ? 1.9 : 1.0)) { p.holdTimer = 0; keeperRelease(p); }
       /* the watchdog: however the close up and the re-catches line up, the ball
          never stays in his hands past four seconds of play */
       p.holdTotal = (p.holdTotal || 0) + dt;
-      if (p.holdTotal > 4) { p.holdTotal = 0; p.holdTimer = 0; keeperDistribute(p); }
+      if (p.holdTotal > 4) { p.holdTotal = 0; p.holdTimer = 0; keeperRelease(p); }
     }
   } else if (skill.hold) {
     /* a skill owns the ball: it follows the body, and normal physics is only
@@ -2520,15 +2670,16 @@ function setPieceShape(type, team, x, z) {
     if (gk) { gk.pos.set(goalX + dir * 1.2, 0, z > 0 ? -1.4 : 1.4); gk.vel.set(0, 0, 0); }
   } else if (type === 'goalkick') {
     const dir = Math.sign(goalX);
-    /* two centre backs wide and high, a midfielder short, wingers on the touchlines */
-    /* distances are measured up the pitch from his own goal line */
-    const spots = [[18, 12], [18, -12], [9, 0], [26, 20], [26, -20]];
-    att.slice(0, 5).forEach((q, i) => {
+    /* two centre backs wide and high, a midfielder short through the middle, a
+       full back short and wide (the short goal kick), wingers on the touchlines.
+       Distances are measured up the pitch from his own goal line. */
+    const spots = [[18, 12], [18, -12], [9, 0], [26, 20], [26, -20], [13, 17]];
+    att.slice(0, 6).forEach((q, i) => {
       const s2 = spots[i];
       q.pos.set(goalX - dir * s2[0], 0, s2[1]);
       q.vel.set(0, 0, 0);
     });
-    def.slice(0, 5).forEach((q, i) => {
+    def.slice(0, 6).forEach((q, i) => {
       const s2 = spots[i];
       q.pos.set(goalX - dir * (s2[0] - 4), 0, s2[1] * 0.85);
       q.vel.set(0, 0, 0);
@@ -2538,6 +2689,7 @@ function setPieceShape(type, team, x, z) {
 
 function beginRestart(type, team, x, z) {
   pendingOffside = null;
+  if (type !== 'goalkick') match.gkRestart = false;
   if (type === 'corner' || type === 'goalkick') setPieceShape(type, team, x, z);
   restart = { type, team, x, z, t: type === 'throw' ? 1.0 : 1.35 };
   ball.owner = null;
@@ -2571,7 +2723,7 @@ function runRestart(dt) {
   taker.facing.set(side(r.team), 0, 0);
   if (r.type === 'goalkick') {
     const gk = players.find(q => q.team === r.team && q.role === 'GK' && !q.off);
-    if (gk) { gk.pos.set(r.x, 0, r.z); giveBall(gk); gk.holdTimer = 0; }
+    if (gk) { gk.pos.set(r.x, 0, r.z); giveBall(gk); gk.holdTimer = 0; match.gkRestart = true; }
     else { giveBall(taker); keeperDistribute(taker); }
     ball.cooldown = 0.5;
     return;
@@ -5199,6 +5351,8 @@ window.__fb = {
   pass, shoot, clearBall, giveBall, doTackle, hardTackle, switchPlayer, updateMode, airStrike,
   normalShot, drivenShot, lobShot, powerShot, fakeShot, loftedPass, loftedTarget, classifyGesture,
   tackleContact, tackleOutcome, deflectBall, clearBallFor, clearAway, startChallenge, resolveChallenge,
+  decideDefence, bestChallenger, ballMeeting, keeperGoalKick, keeperRelease, keeperDistribute, setPieceShape,
+  updateMatch,
   skill, SK, skillBusy, skillRoll, skillStepOver, skillDragBack, skillRainbow, knockUp, spinTurn, knockForward, rainbowFlick,
   get charge() { return charge; }, get powerEl() { return powerEl; }, startCharge, releaseCharge,
   awardPenalty, beginRestart, armSwipeKick, strikeSetPiece, get swipeKick() { return swipeKick; },
