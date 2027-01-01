@@ -2591,7 +2591,12 @@ function tryPossession(dt) {
     const saved = best.role === 'GK' && shotSpeed > 7;
     /* a screamer or a ball at the very edge of his reach is pushed away; anything
        he gets his body behind he holds */
-    const parry = saved && (shotSpeed > 22 || bd > 1.05);
+    /* he holds what he gets his body behind. A screamer, a full-stretch dive or a
+       ball wide of his body is pushed away; anything he is square behind sticks.
+       Reach is unchanged, so a shot into the corner he cannot get to still beats
+       him - this only decides what happens once he has a hand on it. */
+    const offBody = Math.abs(ball.pos.z - best.pos.z) > 1.15;
+    const parry = saved && (shotSpeed > 24 || best.dive > 0 || offBody);
     if (parry) {
       const away = Math.sign(ball.vel.x) || 1;
       ball.pos.x -= away * 0.24;
