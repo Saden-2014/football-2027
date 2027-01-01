@@ -4186,7 +4186,7 @@ function goMenu() {
   sfx.ambient(0.07);
 }
 
-document.getElementById('btnPlay').onclick = startIntro;
+document.getElementById('btnPlay').onclick = () => { uiClick(); startFromApp(); };
 document.getElementById('btnSkip').onclick = () => { if (app.screen === 'intro') { uiClick(); startMatch(); } };
 ovIntro.addEventListener('pointerdown', () => { if (app.screen === 'intro') startMatch(); });
 document.getElementById('btnModes').onclick = () => { uiClick(); only(ovModes); };
@@ -4196,7 +4196,7 @@ document.getElementById('btnSettings2').onclick = () => { uiClick(); app.returnT
 document.getElementById('btnHowBack').onclick = () => { uiClick(); only(ovMenu); };
 document.getElementById('btnCreditsBack').onclick = () => { uiClick(); only(ovMenu); };
 document.getElementById('btnModesBack').onclick = () => { uiClick(); only(ovMenu); };
-document.getElementById('btnStartMode').onclick = () => { startIntro(); };
+document.getElementById('btnStartMode').onclick = () => { uiClick(); startFromApp(); };
 document.getElementById('btnPauseMenu').onclick = goMenu;
 document.getElementById('btnFullMenu').onclick = goMenu;
 document.getElementById('btnPauseSet').onclick = () => { uiClick(); app.returnTo = 'pause'; only(ovSetEl); };
@@ -4514,6 +4514,8 @@ function enterApp(screen) {
 }
 
 function renderMenu() {
+  const slotNote = $('apSlotNote');
+  if (slotNote) slotNote.textContent = SLOTS.list.length + (SLOTS.list.length === 1 ? ' CAREER' : ' CAREERS');
   const h = teamById(APP.home), a = teamById(APP.away);
   const tag = $('apTag'); if (tag) tag.textContent = h.name + ' vs ' + a.name + ' \u00B7 ' + (APP.mode === 'friendly' ? 'FRIENDLY' : 'QUICK MATCH');
   const set = (id, txt) => { const e = $(id); if (e) e.textContent = txt; };
@@ -4556,6 +4558,7 @@ function renderModes() {
     uiClick();
     if (!m.ready) { toast(m.name + ' opens in the next phase'); return; }
     APP.mode = m.id; saveApp();
+    if (m.id === 'training') { startFromApp(); return; }
     if (COMP_MODES.indexOf(m.id) >= 0) { cpOpenNew(m.id); return; }
     showScreen('teams');
   });
@@ -4667,7 +4670,10 @@ function startFromApp() {
   applyTeams();
   applyWeatherLook();
   saveApp();
-  ovAppEl.classList.remove('show');
+  /* one door into a match: whatever screen you came from is closed here, so no
+     route can start the match with a menu still drawn over the pitch */
+  [ovAppEl, ovMenu, ovModes, ovIntro, ovHow, ovCredits, ovSetEl, ovPauseEl, ovTeamsEl,
+    document.getElementById('ovMatch')].forEach(x => { if (x) x.classList.remove('show'); });
   document.body.classList.remove('app-open');
   const _bfm = document.getElementById('btnFullMenu');
   if (_bfm) { _bfm.textContent = 'MAIN MENU'; _bfm.onclick = () => goMenu(); }
