@@ -396,6 +396,19 @@
     .mbtn.play{font-size:15px;padding:11px 13px;letter-spacing:2px}
     .tcrest{width:54px;height:60px;font-size:16px;border-radius:9px}
   }
+  /* very short landscape phones (568x320 and up): the scoreboard moves off the
+     centre so the pause/CAM/SET row can never sit on the clock, the team names
+     truncate instead of pushing it wide, and the MOVE hint gives up its space */
+  @media (max-height: 430px) and (orientation: landscape) and (max-width: 640px){
+    #sb{left:calc(8px + env(safe-area-inset-left));transform:none;min-width:0;
+      max-width:calc(100vw - 140px);gap:6px;padding:3px 8px}
+    #sb .tname{max-width:72px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px}
+    #sb #score{min-width:52px;font-size:18px;letter-spacing:2px}
+    #sb #clock{font-size:11px;padding:1px 6px}
+    #topright{gap:4px}
+    .iconbtn{width:30px;height:30px;font-size:9px}
+    #stickhint{display:none}
+  }
   @media (max-height: 430px) and (orientation: landscape){
     #sb{padding:3px 8px}
     #topright{top:calc(4px + env(safe-area-inset-top));right:calc(6px + env(safe-area-inset-right))}

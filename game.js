@@ -4304,7 +4304,14 @@ function applyTouch() {
   const on = touchOn();
   document.getElementById('stickzone').style.display = on ? 'block' : 'none';
   document.getElementById('buttons').style.display = on ? 'block' : 'none';
-  document.getElementById('stickhint').style.display = on ? 'block' : 'none';
+  /* on a very short landscape phone the hint would sit under the stick, so it
+     steps aside instead of being clipped */
+  const tight = window.matchMedia('(max-height: 430px) and (orientation: landscape) and (max-width: 640px)').matches;
+  document.getElementById('stickhint').style.display = (on && !tight) ? 'block' : 'none';
+  /* the hint strip is for a keyboard. On a touch screen the buttons are the
+     labels, so the strip is not drawn at all */
+  const strip = document.getElementById('ctlstrip');
+  if (strip) strip.style.display = on ? 'none' : 'flex';
   if (typeof drawCtlStrip === 'function') drawCtlStrip();
 }
 
