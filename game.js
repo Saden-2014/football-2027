@@ -3621,11 +3621,13 @@ function updateSkill(dt) {
     const sp = k < 0.2 ? 0.6 : k < 0.5 ? 1.9 : k < 0.72 ? 2.6 : 0.9;
     p.vel.x = p.facing.x * sp; p.vel.z = p.facing.z * sp;
   } else if (skill.name === 'spin') {
-    /* the roulette: he turns through the full half circle with the ball glued to
-       his foot, and the ball swings round with him instead of being left behind */
+    /* the roulette: a full 360 turn with the ball glued to his foot. The body
+       turns the whole way round and the ball swings round with it, because it is
+       held in the body frame. Two drags of the sole are represented by the ball
+       passing his standing foot twice in the turn. */
     skillSet(SK.PLAYER_ROTATION);
     const u = easeIO(k);
-    const yaw = skill.yaw0 + Math.PI * u;
+    const yaw = skill.yaw0 + Math.PI * 2 * u;
     p.facing.set(Math.cos(yaw), 0, Math.sin(yaw));
     p.spinT = 0.4 * (1 - k);                 // the mesh keeps the turn it already animates
     skillBallAt(p, 0.52, BALL_R, 0.34 * Math.sin(Math.PI * u), 1 - Math.min(1, t / 0.08));
@@ -3758,7 +3760,7 @@ function spinTurn() {
 
 function knockForward() {
   if (!skillBegin('knock', controlled, 0.85)) return;
-  showHint('Ball roll', 900);
+  showHint('REMOVE BG', 900);
   sfx.kick(6);
 }
 
@@ -3780,14 +3782,18 @@ pitchEl.addEventListener('pointerup', (e) => {
   if (dist < 40 || dt > 0.8) return;
   /* one swipe, seven skills: the angle of the swipe picks the move */
   const ang = Math.atan2(-dy, dx) * 180 / Math.PI;             // 90 = straight up
+  /* one swipe, seven skills, in 40 degree bands: vertical and horizontal swipes
+     take the middle band each, and the four diagonals sit between them.
+     dir is the side of his body the ball goes: +1 to his right, -1 to his left,
+     taken from the way the finger went. */
   if (ang >= 60 && ang <= 120) rainbowFlick();                 // up
-  else if (ang > 120 && ang < 160) skillStepOver(1);           // up-left
-  else if (ang > 20 && ang <= 60) skillStepOver(-1);           // up-right
-  else if (ang >= -60 && ang < -20) skillDragBack(-1);         // down-right
-  else if (ang > -120 && ang < -60) skillDragBack(1);          // down-left
-  else if (ang >= -20 && ang <= 20) skillRoll(-1);             // right
-  else if (ang >= 160 || ang <= -160) skillRoll(1);            // left
-  else if (ang > -160 && ang < -120) spinTurn();               // straight down
+  else if (ang > -120 && ang < -60) spinTurn();                // down
+  else if (ang > 20 && ang <= 60) skillStepOver(1);            // up-right
+  else if (ang > 120 && ang < 160) skillStepOver(-1);          // up-left
+  else if (ang > -60 && ang <= -20) skillDragBack(1);          // down-right
+  else if (ang > -160 && ang < -120) skillDragBack(-1);        // down-left
+  else if (ang >= -20 && ang <= 20) skillRoll(1);              // right
+  else skillRoll(-1);                                          // left
 });
 
 window.addEventListener('keydown', (e) => {
