@@ -427,7 +427,21 @@
 .cp-tie .w{color:#ffd24a;font-weight:800}
 .cp-fx{font-size:8.6px;display:flex;justify-content:space-between;padding:3px 5px;border-radius:6px;background:rgba(255,255,255,.04);margin-bottom:3px}
 .cp-fx.me{background:rgba(47,116,255,.2)}
-.cp-chip{display:inline-block;padding:4px 9px;border-radius:8px;border:1px solid rgba(140,190,255,.3);background:rgba(255,255,255,.05);color:#cfe3ff;font-size:9px;font-weight:700;margin:0 5px 5px 0;cursor:pointer}
+.sv-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:10px}
+  .sv-card{border:1px solid rgba(120,175,255,.18);background:rgba(18,34,64,.6);border-radius:12px;padding:10px 12px;
+    display:flex;flex-direction:column;gap:3px}
+  .sv-card.on{border-color:rgba(120,190,255,.7);box-shadow:inset 0 0 0 1px rgba(120,190,255,.35)}
+  .sv-card b{font-size:13px;color:#fff;letter-spacing:.4px}
+  .sv-card i{font-style:normal;font-size:9.5px;letter-spacing:1.2px;color:#8fb4e8}
+  .sv-card p{font-size:10px;color:#c6d8f4;margin:3px 0 7px}
+  .sv-card small{font-size:9px;color:#7fa6d8}
+  .sv-row{display:flex;gap:6px}
+  .sv-actions{display:flex;gap:8px;margin-top:12px;max-width:420px}
+  .sv-b{flex:1;padding:9px 10px;border-radius:9px;border:1px solid rgba(140,190,255,.4);
+    background:linear-gradient(180deg,#2f74ff,#1b4fbf);color:#fff;font-size:10.5px;font-weight:800;letter-spacing:1.2px;cursor:pointer}
+  .sv-b.ghost{background:rgba(255,255,255,.06);color:#cfe3ff}
+  .sv-b:disabled{opacity:.5;cursor:default}
+  .cp-chip{display:inline-block;padding:4px 9px;border-radius:8px;border:1px solid rgba(140,190,255,.3);background:rgba(255,255,255,.05);color:#cfe3ff;font-size:9px;font-weight:700;margin:0 5px 5px 0;cursor:pointer}
 .cp-chip.on{background:linear-gradient(180deg,#2f74ff,#1b4fbf);border-color:#63a6ff;color:#fff}
 .cp-champ{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;flex:1;color:#ffd24a;font-weight:800;font-size:15px;letter-spacing:1px;text-align:center}
 .cp-lbl{font-size:8px;letter-spacing:1.2px;color:#8fb6e8;font-weight:800;margin:0 0 3px}
@@ -952,6 +966,7 @@ body.so-mode #buttons,body.so-mode #stick,body.so-mode #stickzone,body.so-mode #
             <button class="ap-btn" id="apContinue"><span>CONTINUE</span><small id="apContinueNote">NO SAVE YET</small></button>
             <button class="ap-btn" data-go="teams"><span>TEAM SELECT</span><small>20 CLUBS &amp; NATIONS</small></button>
             <button class="ap-btn" id="apQuick"><span>QUICK MATCH</span><small>STRAIGHT TO KICK OFF</small></button>
+            <button class="ap-btn" data-go="saves"><span>SAVE SLOTS</span><small id="apSlotNote">1 CAREER</small></button>
           </div>
         </div>
         <div class="ap-feature">
@@ -1060,6 +1075,20 @@ body.so-mode #buttons,body.so-mode #stick,body.so-mode #stickzone,body.so-mode #
         <div class="tr-note" id="trNote">Every cup and league you win lands here, with the score of the final.</div>
       </div>
       <div class="tr-grid" id="trGrid"></div>
+    </section>
+
+    <section class="ap-scr" id="scrSaves">
+      <div class="ap-head"><h2>SAVE <span>SLOTS</span></h2>
+        <button class="ap-back" data-go="menu">BACK</button></div>
+      <div class="tr-hero">
+        <div class="tr-note" id="svNote">Each slot is its own career: clubs, squad, competitions and trophies. Load one, start a fresh one, or export a slot to a file you keep.</div>
+      </div>
+      <div class="tr-grid sv-grid" id="svList"></div>
+      <div class="sv-actions">
+        <button class="sv-b" id="svNew">NEW CAREER</button>
+        <button class="sv-b ghost" id="svImport">IMPORT FILE</button>
+        <input type="file" id="svFile" accept="application/json,.json" style="display:none">
+      </div>
     </section>
 
     <section class="ap-scr" id="scrStats">

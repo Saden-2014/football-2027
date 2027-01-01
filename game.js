@@ -4298,6 +4298,7 @@ window.__fb = {
   get so() { return match.so; }, soKick: (team, aim, power) => soKick(team, aim, power), get soState() { return match.so; },
   startShootout, startExtraTime, doFullTime, get etHalf() { return ET_HALF(); }, get halfSeconds() { return HALF_SECONDS; },
   get APP() { return APP; },
+  get slots() { return SLOTS; }, newSlot, switchSlot, exportSlot, importSlotFile, renderSaves,
   get info() { return renderer.info.render; }
 };
 
@@ -4376,25 +4377,69 @@ const APP = {
   setup: { stadium: 'night', diff: 'pro', half: 180, weather: 'clear', time: 'night', extraTime: false, penalties: false, awayKit: 'auto' },
   lastResult: null
 };
-(function loadApp() {
+
+/* ---------------------------------------------------------
+   save slots
+   ---------------------------------------------------------
+   A slot is one career: the clubs, the setup, the squad, the competitions and
+   the trophy case. The app used to keep a single save; that one becomes slot 1
+   the first time this runs, so nobody loses what they had. Export writes the
+   slot to a file, import reads one back as a new slot. */
+const SLOTS_KEY = 'fb2027.slots.v1';
+
+function appSnapshot() {
+  return { home: APP.home, away: APP.away, mode: APP.mode, setup: APP.setup, lastResult: APP.lastResult,
+    comps: APP.comps, activeComp: APP.activeComp, squad: APP.squad, trophies: APP.trophies };
+}
+function freshSnapshot() {
+  return { home: 'alex', away: 'nile', mode: 'quick', setup: Object.assign({}, APP.setup),
+    lastResult: null, comps: undefined, activeComp: null, squad: null, trophies: undefined };
+}
+
+let SLOTS = { cur: 1, next: 2, list: [] };
+
+function saveSlots() { try { localStorage.setItem(SLOTS_KEY, JSON.stringify(SLOTS)); } catch (e) {} }
+function currentSlot() { return SLOTS.list.find(s => s.id === SLOTS.cur) || SLOTS.list[0]; }
+
+function loadSlots() {
   try {
-    const raw = localStorage.getItem(SAVE_KEY);
+    const raw = localStorage.getItem(SLOTS_KEY);
     if (raw) {
       const s = JSON.parse(raw);
-      if (s.home) APP.home = s.home;
-      if (s.away) APP.away = s.away;
-      if (s.mode) APP.mode = s.mode;
-      if (s.setup) Object.assign(APP.setup, s.setup);
-      if (s.lastResult) APP.lastResult = s.lastResult;
-      if (s.comps) APP.comps = s.comps;
-      if (s.activeComp) APP.activeComp = s.activeComp;
-      if (s.squad) APP.squad = s.squad;
-      if (s.trophies) APP.trophies = s.trophies;
+      if (s && Array.isArray(s.list) && s.list.length) {
+        SLOTS = { cur: s.cur || s.list[0].id, next: s.next || s.list.length + 1, list: s.list };
+        return;
+      }
     }
   } catch (e) {}
-})();
+  /* first run with slots: adopt the old single save as slot 1 */
+  let data = null;
+  try { const raw = localStorage.getItem(SAVE_KEY); if (raw) data = JSON.parse(raw); } catch (e) {}
+  SLOTS = { cur: 1, next: 2, list: [{ id: 1, name: 'Career 1', savedAt: Date.now(), data: data || freshSnapshot() }] };
+  saveSlots();
+}
+
+function applySlotData(s) {
+  if (!s) return;
+  if (s.home) APP.home = s.home;
+  if (s.away) APP.away = s.away;
+  if (s.mode) APP.mode = s.mode;
+  if (s.setup) Object.assign(APP.setup, s.setup);
+  APP.lastResult = s.lastResult || null;
+  APP.comps = s.comps;
+  APP.activeComp = s.activeComp || null;
+  APP.squad = s.squad || null;
+  APP.trophies = s.trophies;
+}
+
+loadSlots();
+applySlotData(currentSlot() && currentSlot().data);
+
 function saveApp() {
-  try { localStorage.setItem(SAVE_KEY, JSON.stringify({ home: APP.home, away: APP.away, mode: APP.mode, setup: APP.setup, lastResult: APP.lastResult, comps: APP.comps, activeComp: APP.activeComp, squad: APP.squad, trophies: APP.trophies })); } catch (e) {}
+  const data = appSnapshot();
+  const s = currentSlot();
+  if (s) { s.data = data; s.savedAt = Date.now(); saveSlots(); }
+  try { localStorage.setItem(SAVE_KEY, JSON.stringify(data)); } catch (e) {}
 }
 
 const MODES = [
@@ -4417,7 +4462,7 @@ const DIFF_ORDER = ['beginner', 'amateur', 'pro', 'world'];
 const $ = (id) => document.getElementById(id);
 const ovAppEl = $('ovApp');
 APP.comps = APP.comps || {};
-const SCREENS = { menu: $('scrMenu'), modes: $('scrModes'), teams: $('scrTeams'), setup: $('scrSetup'), preview: $('scrPreview'), soon: $('scrSoon'), trophy: $('scrTrophy'), tm: $('scrTm'), stats: $('scrStats') };
+const SCREENS = { menu: $('scrMenu'), modes: $('scrModes'), teams: $('scrTeams'), setup: $('scrSetup'), preview: $('scrPreview'), soon: $('scrSoon'), trophy: $('scrTrophy'), tm: $('scrTm'), stats: $('scrStats'), saves: $('scrSaves') };
 let appScreen = 'menu';
 
 function toast(msg) {
@@ -4443,6 +4488,7 @@ function showScreen(name) {
   if (name === 'trophy') renderTrophy();
   if (name === 'tm') renderTeamMgmt();
   if (name === 'stats') renderStats();
+  if (name === 'saves') renderSaves();
 }
 function openApp() {
   enterApp('menu');
@@ -4829,6 +4875,113 @@ if (mmBenchEl) mmBenchEl.onclick = (e) => {
   const t = e.target.closest('[data-mmin]');
   if (t && mmOut >= 0) doSub(mmOut, +t.dataset.mmin);
 };
+
+/* ---------------------------------------------------------
+   save slot screen: pick, start, export, import
+   --------------------------------------------------------- */
+function slotNote(s) {
+  const d = s.data || {};
+  if (d.activeComp) return 'CAREER IN PROGRESS';
+  if (d.lastResult) return 'LAST ' + d.lastResult.home + ' ' + d.lastResult.hs + '-' + d.lastResult.as + ' ' + d.lastResult.away;
+  return 'NO MATCH PLAYED YET';
+}
+function slotWhen(s) {
+  const t = new Date(s.savedAt || Date.now());
+  const pad = (n) => String(n).padStart(2, '0');
+  return pad(t.getDate()) + '/' + pad(t.getMonth() + 1) + ' ' + pad(t.getHours()) + ':' + pad(t.getMinutes());
+}
+function renderSaves() {
+  const el = $('svList');
+  if (el) {
+    el.innerHTML = SLOTS.list.map(s => {
+      const t = teamById((s.data && s.data.home) || 'alex');
+      const cur = s.id === SLOTS.cur;
+      return '<div class="sv-card' + (cur ? ' on' : '') + '">' +
+        '<b>' + s.name + '</b><i>' + t.name + '</i><p>' + slotNote(s) + '</p>' +
+        '<div class="sv-row">' +
+        '<button class="sv-b" data-load="' + s.id + '"' + (cur ? ' disabled' : '') + '>' + (cur ? 'CURRENT' : 'LOAD') + '</button>' +
+        '<button class="sv-b ghost" data-exp="' + s.id + '">EXPORT</button></div>' +
+        '<small>' + slotWhen(s) + '</small></div>';
+    }).join('');
+  }
+  const note = $('apSlotNote');
+  if (note) note.textContent = SLOTS.list.length + (SLOTS.list.length === 1 ? ' CAREER' : ' CAREERS');
+}
+
+function switchSlot(id) {
+  const s = SLOTS.list.find(x => x.id === id);
+  if (!s || id === SLOTS.cur) return;
+  saveApp();
+  SLOTS.cur = id;
+  applySlotData(s.data);
+  saveSlots();
+  renderMenu(); renderSaves();
+  toast('Loaded ' + s.name);
+}
+
+function newSlot() {
+  saveApp();
+  const id = SLOTS.next++;
+  const slot = { id: id, name: 'Career ' + id, savedAt: Date.now(), data: freshSnapshot() };
+  SLOTS.list.push(slot);
+  SLOTS.cur = id;
+  applySlotData(slot.data);
+  saveSlots();
+  renderMenu(); renderSaves();
+  toast('New career started');
+}
+
+function exportSlot(id) {
+  const s = SLOTS.list.find(x => x.id === id);
+  if (!s) return;
+  const payload = { app: 'football-2027', version: 1, name: s.name, savedAt: s.savedAt, data: s.data };
+  const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = 'football-2027-' + String(s.name).replace(/[^a-z0-9]+/gi, '-').toLowerCase() + '.json';
+  document.body.appendChild(a);
+  a.click();
+  setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 2000);
+  toast('Exported ' + s.name);
+}
+
+function importSlotFile(file) {
+  if (!file) return;
+  const rd = new FileReader();
+  rd.onload = () => {
+    try {
+      const o = JSON.parse(String(rd.result));
+      const data = o && o.data ? o.data : (o && (o.home || o.setup || o.squad) ? o : null);
+      if (!data) { toast('That file is not a FOOTBALL 2027 save'); return; }
+      const id = SLOTS.next++;
+      const name = (o && o.name ? String(o.name).slice(0, 24) : 'Imported ' + id);
+      SLOTS.list.push({ id: id, name: name, savedAt: Date.now(), data: data });
+      SLOTS.cur = id;
+      applySlotData(data);
+      saveSlots();
+      renderMenu(); renderSaves();
+      toast('Imported ' + name);
+    } catch (e) { toast('That file could not be read'); }
+  };
+  rd.readAsText(file);
+}
+
+(function wireSaves() {
+  const list = $('svList');
+  if (list) list.onclick = (e) => {
+    const l = e.target.closest('[data-load]');
+    if (l) { uiClick(); switchSlot(+l.dataset.load); return; }
+    const x = e.target.closest('[data-exp]');
+    if (x) { uiClick(); exportSlot(+x.dataset.exp); }
+  };
+  const nb = $('svNew');
+  if (nb) nb.onclick = () => { uiClick(); newSlot(); };
+  const ib = $('svImport'), fi = $('svFile');
+  if (ib && fi) {
+    ib.onclick = () => { uiClick(); fi.click(); };
+    fi.onchange = () => { importSlotFile(fi.files && fi.files[0]); fi.value = ''; };
+  }
+})();
 
 /* the shortcut cards under the menu are honestly marked as not built yet */
 document.querySelectorAll('#scrMenu [data-soon]').forEach(el => {
