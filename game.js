@@ -4188,22 +4188,25 @@ function updateSkill(dt) {
        in front again, staying at his body all the way. A circle in the body frame,
        rising to about waist height as it passes behind him. */
     const blend = 1 - Math.min(1, t / 0.08);
-    const theta = Math.PI * 2 * easeIO(k);
-    /* the circle is wide enough to clear his body and it stays low: knee height at
-       its highest, so it reads as the ball going round him, not over him */
-    const fwd = 0.95 * Math.cos(theta);
-    const side = 0.95 * Math.sin(theta);
-    const up = BALL_R + 0.30 * Math.sin(Math.PI * k);
-    if (k < 0.12) {
+    /* behind him first, round his right, and out in front of his feet: the half
+       circle starts at his heel and finishes where he can play it, staying low
+       all the way so it reads as going round him rather than over him */
+    if (k < 0.2) {
+      /* the sole drags it back past his standing foot: in front -> behind */
       skillSet(SK.SKILL_PREPARATION);
-      skillBallAt(p, 0.95, BALL_R, 0, blend);
-    } else if (k < 0.9) {
-      skillSet(k < 0.5 ? SK.BALL_LIFT : SK.BALL_CONTROL);
-      skillBallAt(p, fwd, up, side, 0);
+      const u = easeIO(k / 0.2);
+      skillBallAt(p, 0.5 - 1.45 * u, BALL_R + 0.04 * u, 0, blend);
+    } else if (k < 0.88) {
+      const u = easeIO((k - 0.2) / 0.68);
+      const theta = Math.PI * (1 - u);          // pi = behind, pi/2 = his right, 0 = in front
+      skillSet(u < 0.5 ? SK.BALL_LIFT : SK.BALL_CONTROL);
+      skillBallAt(p, 0.95 * Math.cos(theta), BALL_R + 0.32 * Math.sin(Math.PI * u),
+                  0.95 * Math.sin(theta), 0);
     } else {
+      /* it arrives in front of his feet, ready to play */
       skillSet(SK.SKILL_COMPLETION);
-      const u = easeIO((k - 0.9) / 0.1);
-      skillBallAt(p, 0.95 - 0.45 * u, up, 0, 0);
+      const u = easeIO((k - 0.88) / 0.12);
+      skillBallAt(p, 0.95 - 0.35 * u, BALL_R + 0.02, 0, 0);
     }
     p.vel.x = p.facing.x * 1.6; p.vel.z = p.facing.z * 1.6;
     p.flickT = Math.max(p.flickT, 0.12);
