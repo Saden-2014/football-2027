@@ -920,6 +920,7 @@ class Player {
     this.lastAction = 'shape';
     this._acted = false;   // one action per frame, guarded
     this.shieldT = 0;      // a skill just pulled off: he cannot be dispossessed
+    this.setPiece = null;  // his spot for a corner or goal kick
     this.strike = null;  // the four-phase shot: wind up, contact, follow through, recover
     this.receiveT = 0;   // a lofted ball is on its way to him
     this.receiveAt = null;
@@ -1194,6 +1195,7 @@ const match = {
   decisions: [],         // recent defensive decisions, newest last: {t, num, team, action, why}
   decConflicts: 0,       // must stay 0: a player never runs two actions at once
   gkRestart: false,      // the keeper is on a goal kick, so a short one is on
+  setPiece: false,       // a corner or goal kick is set: everybody holds his spot
   gkShorts: 0, gkLongs: 0,   // how many goal kicks went short / long
   lastGk: null           // { short, to, dist } for the last one
 };
@@ -1282,12 +1284,14 @@ function ballTo(target, power, lift, byPlayer) {
   ball.vel.set(_v1.x * power, lift, _v1.z * power);
   ball.bend = 0;
   ball.hitPost = 0;
+  match.setPiece = false;
   ball.pos.y = Math.max(ball.pos.y, BALL_R + 0.02);
   if (byPlayer && !byPlayer.strike) byPlayer.kickT = 0.34;
   sfx.kick(power);
 }
 
 function kickInDirection(dir, power, lift, byPlayer) {
+  match.setPiece = false;
   ball.owner = null;
   ball.lastKicker = byPlayer;
   ball.lastTouch = byPlayer || ball.lastTouch;
@@ -1689,14 +1693,17 @@ function keeperDistribute(gk) {
 function keeperGoalKick(gk) {
   let best = null, bestScore = -1e9;
   const dir = side(gk.team);
+  const why = (match.gkWhy = []);
   for (const q of players) {
     if (q.team !== gk.team || q === gk || q.off || q.down > 0 || q.role === 'GK') continue;
     const d = q.pos.distanceTo(gk.pos);
-    if (d < 7 || d > 24) continue;
+    why.push({ num: q.num, d: +d.toFixed(1), fwd: +((q.pos.x - gk.pos.x) * dir).toFixed(1) });
+    if (d < 6 || d > 24) continue;
     const fwd = (q.pos.x - gk.pos.x) * dir;
-    if (fwd < 2) continue;                     // never square across his own goal
+    if (fwd < 1.5) continue;                   // never square across his own goal
     const open = Math.min(...players.filter(o => o.team !== gk.team)
       .map(o => o.pos.distanceTo(q.pos)), 30);
+    why[why.length - 1].open = +open.toFixed(1);
     if (open < 4.5) continue;                  // marked, so not the short one
     const sc = open * 1.2 - d * 0.25 + fwd * 0.2;
     if (sc > bestScore) { bestScore = sc; best = q; }
@@ -1704,8 +1711,9 @@ function keeperGoalKick(gk) {
   if (!best) return false;
   const lead = new THREE.Vector3(best.pos.x + best.vel.x * 0.35, 0, best.pos.z + best.vel.z * 0.35);
   const dist = gk.pos.distanceTo(lead);
-  const pw = THREE.MathUtils.clamp(dist * 1.05, 9, 20);
-  ballTo(lead, pw, 0.35, gk);                  // along the ground, a pass not a hoof
+  const pw = THREE.MathUtils.clamp(dist * 1.15, 10, 21);
+  ballTo(lead, pw, 0.08, gk);                  // rolled along the ground, to his feet
+  best.facing.set(side(gk.team), 0, 0);        // he is turned up the pitch to play
   gk.throwT = 1.0;
   gk.kickT = 0.3;
   gk.holdTotal = 0;
@@ -1729,7 +1737,7 @@ function keeperRelease(gk) {
 }
 
 function giveBall(p) {
-  if (p.role === 'GK') match.gkRestart = false;   // a catch is not a goal kick
+  if (p.role === 'GK') { match.gkRestart = false; p.holdTimer = 0; p.holdTotal = 0; }
   ball.owner = p;
   ball.vel.set(0, 0, 0);
   ball.pos.y = BALL_R;
@@ -1896,6 +1904,14 @@ function thinkAI(p, dt) {
     if (!ball.owner && Math.sign(ball.pos.x) === -side(p.team) && ball.pos.distanceTo(p.pos) < 9) {
       steerTo(p, ball.pos.x, ball.pos.z, 1.2, dt);
     }
+    return;
+  }
+
+  /* a set piece holds its shape until the ball is actually played. Without this
+     the block drifts back to its open-play slots before the kick is taken, which
+     is why the short goal kick never had a man to aim at. */
+  if (match.setPiece && p.setPiece && ball.owner !== p) {
+    steerTo(p, p.setPiece.x, p.setPiece.z, 0.95, dt);
     return;
   }
 
@@ -2544,6 +2560,8 @@ function updateKeepers(dt) {
 
 function tryPossession(dt) {
   if (skill.hold) return;          // the skill owns the ball until it hands it back
+  /* a restart is set: nobody picks the ball up before it is taken, keepers included */
+  if (restart || freeKick || penalty) return;
   if (ball.cooldown > 0) { ball.cooldown -= dt; }
   if (ball.owner) {
     // lose the ball if it drifts away
@@ -2667,6 +2685,7 @@ function teamName(t) { return t === 1 ? teamHomeSel.name : teamAwaySel.name; }
 /* corner and goal-kick shape: real bodies in real places, and a short option so
    the taker is not forced to hang one into the box every time */
 function setPieceShape(type, team, x, z) {
+  for (const q of players) q.setPiece = null;
   const goalX = Math.sign(x || 1) * HL;
   const att = players.filter(q => q.team === team && q.role !== 'GK' && !q.off && q !== controlled);
   const def = players.filter(q => q.team !== team && q.role !== 'GK' && !q.off && q !== controlled);
@@ -2679,11 +2698,13 @@ function setPieceShape(type, team, x, z) {
       const s2 = spots[i];
       q.pos.set(goalX + dir * s2[0], 0, s2[1]);
       q.vel.set(0, 0, 0);
+      q.setPiece = { x: q.pos.x, z: q.pos.z };
     });
     def.slice(0, 5).forEach((q, i) => {
       const s2 = spots[i];
       q.pos.set(goalX + dir * (s2[0] + 0.9), 0, s2[1] * 0.9);
       q.vel.set(0, 0, 0);
+      q.setPiece = { x: q.pos.x, z: q.pos.z };
     });
     if (gk) { gk.pos.set(goalX + dir * 1.2, 0, z > 0 ? -1.4 : 1.4); gk.vel.set(0, 0, 0); }
   } else if (type === 'goalkick') {
@@ -2691,16 +2712,27 @@ function setPieceShape(type, team, x, z) {
     /* two centre backs wide and high, a midfielder short through the middle, a
        full back short and wide (the short goal kick), wingers on the touchlines.
        Distances are measured up the pitch from his own goal line. */
-    const spots = [[18, 12], [18, -12], [9, 0], [26, 20], [26, -20], [13, 17]];
+    /* the last spot is the short one, and it is placed in a gap: the markers all
+       sit somewhere else, so he is genuinely free for the keeper */
+    const spots = [[18, 20], [18, -20], [9, 0], [27, 24], [27, -24], [11, 9]];
     att.slice(0, 6).forEach((q, i) => {
       const s2 = spots[i];
       q.pos.set(goalX - dir * s2[0], 0, s2[1]);
       q.vel.set(0, 0, 0);
+      q.setPiece = { x: q.pos.x, z: q.pos.z };
     });
     def.slice(0, 6).forEach((q, i) => {
       const s2 = spots[i];
-      q.pos.set(goalX - dir * (s2[0] - 4), 0, s2[1] * 0.85);
+      if (i === 5) {
+        /* the short full back is left free on purpose: his marker drops into the
+           box as cover instead of standing on him. Without that, the marking
+           leaves nobody clear and the keeper can never play it short. */
+        q.pos.set(goalX - dir * 20, 0, 4);
+      } else {
+        q.pos.set(goalX - dir * (s2[0] - 4), 0, s2[1] * 0.85);
+      }
       q.vel.set(0, 0, 0);
+      q.setPiece = { x: q.pos.x, z: q.pos.z };
     });
   }
 }
@@ -2708,7 +2740,7 @@ function setPieceShape(type, team, x, z) {
 function beginRestart(type, team, x, z) {
   pendingOffside = null;
   if (type !== 'goalkick') match.gkRestart = false;
-  if (type === 'corner' || type === 'goalkick') setPieceShape(type, team, x, z);
+  if (type === 'corner' || type === 'goalkick') { setPieceShape(type, team, x, z); match.setPiece = true; }
   restart = { type, team, x, z, t: type === 'throw' ? 1.0 : 1.35 };
   ball.owner = null;
   ball.vel.set(0, 0, 0);
