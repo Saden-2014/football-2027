@@ -1793,7 +1793,7 @@ function thinkAI(p, dt) {
         p.tackleCd = 1.15;                      // one attempt, then he has to recover
         const out = tackleOutcome(p, victim, 'stand');
         const c = tackleContact(p, victim);
-        if (out === 'win' && c.ballGap <= 1.55) {
+        if (out === 'win' && c.ballGap <= 1.9) {
           giveBall(p);
           victim.down = victim === controlled ? 0.75 : 1.2;
           victim.vel.set(0, 0, 0);
@@ -1820,7 +1820,7 @@ function thinkAI(p, dt) {
         p.lungeT = 0.3;
         const c2 = tackleContact(p, carrier);
         const out2 = tackleOutcome(p, carrier, 'slide');
-        if (out2 === 'win' && c2.ballGap <= 1.7) {
+        if (out2 === 'win' && c2.ballGap <= 1.95) {
           giveBall(p);
           carrier.down = 1.0; carrier.vel.set(0, 0, 0); carrier.kickCd = 0.7;
           showHint('Last-ditch tackle', 800);
@@ -3528,7 +3528,7 @@ function hardTackle() {
     } else {
       const c = tackleContact(p, target);
       const out = tackleOutcome(p, target, 'slide');
-      if (out === 'win' && c.ballGap <= 1.7) {
+      if (out === 'win' && c.ballGap <= 1.95) {
         giveBall(p);
         target.down = 1.1; target.vel.set(0, 0, 0); target.kickCd = 0.8;
         showHint('Hard tackle won', 900);
@@ -3610,7 +3610,7 @@ function tackleContact(tackler, carrier) {
   const sideDot = (ax * fz - az * fx) / gap;      // which shoulder he came over
   const ballGap = Math.hypot(ball.pos.x - tackler.pos.x, ball.pos.z - tackler.pos.z);
   let quality = THREE.MathUtils.clamp(1 - (ballGap - 0.45) / 1.9, 0, 1);
-  quality *= front > -0.25 ? 1 : 0.65;            // through the back of him is harder
+  quality *= front > -0.25 ? 1 : 0.75;            // through the back of him is harder
   quality *= THREE.MathUtils.clamp(1.15 - gap * 0.10, 0.35, 1);
   return { front: front, side: sideDot, gap: gap, ballGap: ballGap, quality: quality };
 }
@@ -3618,9 +3618,12 @@ function tackleContact(tackler, carrier) {
 function tackleOutcome(tackler, carrier, kind) {
   const c = tackleContact(tackler, carrier);
   if (c.ballGap > 2.0 || c.gap > 3.0) return 'miss';
+  /* a foot right on the ball is a clean win: that is what a well-timed challenge
+     should feel like, and it is what stops tackling feeling like a lottery */
+  if (c.ballGap < 0.8 && c.gap < 2.1 && c.front > -0.3) return 'win';
   const edge = c.quality * (kind === 'slide' ? 1.1 : 1) + (tackler === controlled ? 0.06 : 0);
-  const roll = Math.random() * 0.8;
-  if (edge > 0.52 + roll) return 'win';
+  const roll = Math.random() * 0.7;
+  if (edge > 0.40 + roll) return 'win';
   if (edge > 0.22 + roll * 0.5) return 'partial';
   return 'miss';
 }
@@ -3658,7 +3661,7 @@ function doTackle() {
   if (carrier && carrier.team !== p.team) {
     const c = tackleContact(p, carrier);
     const out = tackleOutcome(p, carrier, 'stand');
-    if (out === 'win' && c.ballGap <= 1.55) {
+    if (out === 'win' && c.ballGap <= 1.9) {
       giveBall(p);
       carrier.down = 0.95; carrier.vel.set(0, 0, 0); carrier.kickCd = 0.7;
       showHint('Tackle won', 800);
