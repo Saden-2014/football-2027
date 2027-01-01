@@ -912,7 +912,10 @@ class Player {
     this.warned = false;   // verbal warning given    // bookings
     this.off = false;    // sent off
     this.kickT = 0;      // kicking leg animation
+    this.throwT = 0;     // a keeper who has just thrown it out cannot catch his own throw
     this.strike = null;  // the four-phase shot: wind up, contact, follow through, recover
+    this.receiveT = 0;   // a lofted ball is on its way to him
+    this.receiveAt = null;
     this.celebT = 0;     // goal celebration
     this.celebrateT = 0; // running to the scorer
     this.celebTarget = null;
@@ -1305,6 +1308,9 @@ function shoot(p, mul) {
 
 /* ---- the four-phase strike ---- */
 const STRIKE = { wind: 0.09, contact: 0.17, follow: 0.31, end: 0.46 };
+/* a power shot gets a longer, heavier wind up before the foot arrives */
+const STRIKE_HEAVY = { wind: 0.27, contact: 0.41, follow: 0.57, end: 0.76 };
+function strikeT(st) { return st && st.heavy ? STRIKE_HEAVY : STRIKE; }
 
 function startStrike(p, shot) {
   if (!p || p.strike) return;
@@ -1440,27 +1446,217 @@ function pass(p, forward, mul) {
   ballTo(tgt, pw, forward ? 1.0 : 0.45, p);
 }
 
+/* =========================================================
+   GESTURE ACTIONS
+   Every one of these changes the ball itself (velocity, lift, arc), not just
+   the animation. The strike animation is shared, so the player still winds up
+   and swings; what differs is what the ball does when the foot arrives.
+   ========================================================= */
+
+/* a goal mouth to aim at, on the side the keeper is not covering */
+function goalAim(p, inset, y, spread) {
+  const goalX = side(p.team) * HL;
+  const gk = players.find(o => o.team !== p.team && o.role === 'GK');
+  let corner;
+  if (gk && Math.abs(gk.pos.z) > 1.0) corner = gk.pos.z > 0 ? -1 : 1;
+  else corner = Math.random() < 0.5 ? -1 : 1;
+  const jitter = (spread == null ? 1.6 : spread) * (p.team === -1 ? DIFF.error : 1);
+  const aimZ = THREE.MathUtils.clamp(
+    corner * (GOAL_W / 2 - inset) + (Math.random() - 0.5) * jitter,
+    -GOAL_W / 2 + 0.35, GOAL_W / 2 - 0.35);
+  return new THREE.Vector3(goalX, y, aimZ);
+}
+
+/* every shot gesture goes through here: it needs the ball at his feet, or a ball
+   in the air he can head or volley, exactly like the old single shot did */
+function shotAction(p, fn) {
+  if (!p || p.off || p.down > 0) return false;
+  if (ball.owner === p) return fn(p) !== false;
+  if (airStrike(p, 1)) return true;
+  if (p.pos.distanceTo(ball.pos) < 2.2 && ball.pos.y < 1.2) { giveBall(p); return fn(p) !== false; }
+  return false;
+}
+
+/* TAP: straight, powerful, natural. Never a lob. */
+function normalShot(p, mul) {
+  if (!p || p.down > 0) return false;
+  if (ball.owner === p) { shoot(p, mul); return true; }
+  if (airStrike(p, mul)) return true;
+  if (p.pos.distanceTo(ball.pos) < 2.2) { giveBall(p); shoot(p, mul); return true; }
+  return false;
+}
+
+/* DRAG DOWN: driven, low and fast, for shooting through a gap */
+function drivenShot(p, mul) {
+  return shotAction(p, (pl) => {
+    const target = goalAim(pl, 0.85, 0.32, 1.3);
+    const dist = Math.hypot(target.x - ball.pos.x, target.z - ball.pos.z);
+    const power = THREE.MathUtils.clamp(24 + dist * 0.55, 26, 44) * (mul || 1);
+    offsideExempt = false;
+    startStrike(pl, { target: target, power: power, lift: 0.16, mul: mul || 1,
+                      blk: offsideBlocker(pl), kind: 'driven' });
+    if (pl === controlled) showHint('Driven shot', 700);
+  });
+}
+
+/* DRAG UP: a real lob, a high arc that drops behind a keeper who has come out */
+function lobShot(p, mul) {
+  return shotAction(p, (pl) => {
+    const goalX = side(pl.team) * HL;
+    const gk = players.find(o => o.team !== pl.team && o.role === 'GK');
+    const pick = gk && Math.abs(gk.pos.z) > 0.8 ? (gk.pos.z > 0 ? -1 : 1)
+                                                : (Math.random() < 0.5 ? -1 : 1);
+    const aimZ = THREE.MathUtils.clamp(pick * (GOAL_W / 2 - 0.75) + (Math.random() - 0.5) * 0.8,
+      -GOAL_W / 2 + 0.4, GOAL_W / 2 - 0.4);
+    const target = new THREE.Vector3(goalX, 0, aimZ);
+    const dist = Math.max(4, Math.hypot(target.x - ball.pos.x, target.z - ball.pos.z));
+    /* flight time sets the arc: apex = g T^2 / 8, so 1.2 s clears 1.8 m and
+       1.8 s clears 4 m, which is what lifts the ball over a keeper off his line */
+    const T = THREE.MathUtils.clamp(0.7 + dist * 0.05, 0.85, 1.85) /
+              THREE.MathUtils.clamp(mul || 1, 0.8, 1.25);
+    const vy = 0.5 * GRAVITY * T;
+    const vh = (dist / T) * 1.16;          // air drag eats part of the distance
+    offsideExempt = false;
+    startStrike(pl, { target: target, power: vh, lift: vy, mul: mul || 1,
+                      blk: offsideBlocker(pl), kind: 'lob' });
+    if (pl === controlled) showHint('Lob shot', 700);
+  });
+}
+
+/* DRAG LEFT: the heavy one. Longer wind up, a charge glow, then a faster ball */
+function powerShot(p, mul) {
+  return shotAction(p, (pl) => {
+    const target = goalAim(pl, 0.55, 0.9, 1.1);
+    const dist = Math.hypot(target.x - ball.pos.x, target.z - ball.pos.z);
+    const power = THREE.MathUtils.clamp(30 + dist * 0.6, 32, 48) * (mul || 1);
+    offsideExempt = false;
+    startStrike(pl, { target: target, power: power, lift: 2.2, mul: (mul || 1) * 1.15,
+                      blk: offsideBlocker(pl), kind: 'power', heavy: true });
+    if (pl === controlled) { showHint('POWER SHOT', 900); powerFlash(); }
+  });
+}
+
+function powerFlash() {
+  const el = document.getElementById('bShoot');
+  if (!el) return;
+  el.classList.add('powerflash');
+  setTimeout(() => el.classList.remove('powerflash'), 340);
+}
+
+/* DRAG RIGHT: he sells the shot, the ball stays at his feet and he is away */
+function fakeShot(p) {
+  if (!p || ball.owner !== p || p.strike || p.air || p.down > 0) return false;
+  /* the swing without the contact: the leg goes through the whole motion and the
+     ball is never released, so play carries on with him still in possession */
+  p.strike = { t: 0, hit: false, shot: null, fake: true };
+  let fx = p.facing.x, fz = p.facing.z;
+  const fl = Math.hypot(fx, fz) || 1;
+  fx /= fl; fz /= fl;
+  p.vel.x += fz * 3.4;                    // his right, on the ground plane
+  p.vel.z += -fx * 3.4;
+  p.touchT = 0.2;
+  /* a defender who bit is left standing for a moment */
+  for (const o of players) {
+    if (o.team === p.team || o.off || o.down > 0) continue;
+    if (o.pos.distanceTo(p.pos) < 3.4 && Math.random() < 0.65) {
+      o.kickCd = Math.max(o.kickCd, 0.4);
+      o.vel.multiplyScalar(0.4);
+    }
+  }
+  if (p === controlled) showHint('Fake shot', 700);
+  return true;
+}
+
+/* the man the lofted ball is aimed at: forward first, in space, and the lane
+   matters less than it does on the ground because the ball goes over it */
+function loftedTarget(p) {
+  let best = null, bestScore = -1e9;
+  const press = Math.min(...players.filter(o => o.team !== p.team).map(o => o.pos.distanceTo(p.pos)), 30);
+  for (const q of players) {
+    if (q.team !== p.team || q === p || q.off || q.role === 'GK') continue;
+    const d = q.pos.distanceTo(p.pos);
+    if (d < 5 || d > 46) continue;
+    const fwd = (q.pos.x - p.pos.x) * side(p.team);
+    const open = Math.min(...players.filter(o => o.team !== p.team).map(o => o.pos.distanceTo(q.pos)), 30);
+    const lane = laneRisk(p.pos, q.pos);
+    let s = open * 0.75 + fwd * 0.75 - Math.abs(q.pos.z - p.pos.z) * 0.1 - lane * 1.6;
+    if (press < 3.4) s += open * 0.4;
+    if (s > bestScore) { bestScore = s; best = q; }
+  }
+  return best;
+}
+
+/* DRAG UP on PASS: the ball leaves the ground, arcs to the man, and he moves to meet it */
+function loftedPass(p, mul) {
+  if (!p || p.down > 0) return false;
+  if (ball.owner !== p) {
+    if (p.pos.distanceTo(ball.pos) < 2.2 && ball.pos.y < 1.2) giveBall(p);
+    else return false;
+  }
+  const q = loftedTarget(p);
+  const tgt = new THREE.Vector3();
+  if (q) {
+    /* an assisted pass is still a pass: a little error, never teleported, never perfect */
+    const err = 0.9 + Math.random() * 1.6 * (p.team === -1 ? DIFF.error : 1);
+    const ang = Math.random() * Math.PI * 2;
+    tgt.set(q.pos.x + Math.cos(ang) * err, 0, q.pos.z + Math.sin(ang) * err);
+  } else {
+    tgt.set(THREE.MathUtils.clamp(p.pos.x + side(p.team) * 18, -HL + 3, HL - 3), 0,
+            THREE.MathUtils.clamp(p.pos.z * 0.8, -HW + 4, HW - 4));
+  }
+  const d = Math.max(2, Math.hypot(tgt.x - ball.pos.x, tgt.z - ball.pos.z));
+  const T = THREE.MathUtils.clamp(0.5 + d * 0.055, 0.55, 1.9) /
+            THREE.MathUtils.clamp(mul || 1, 0.8, 1.3);
+  const vy = 0.5 * GRAVITY * T;            // real vertical velocity, so it visibly climbs
+  const vh = (d / T) * 1.18;
+  pendingOffside = q && isOffside(p, q) ? { player: q, team: p.team, t: 3.0 } : null;
+  offsideExempt = false;
+  ballTo(tgt, vh, vy, p);
+  if (q) {
+    q.receiveT = T + 0.8;                  // he runs onto the landing spot
+    q.receiveAt = tgt.clone();
+  }
+  if (p === controlled) showHint('Lofted pass', 700);
+  return true;
+}
+
 function clearBall(p) {
   const dir = new THREE.Vector3(side(p.team) * 0.8, 0, (Math.random() - 0.5) * 0.9).normalize();
   kickInDirection(dir, 20, 2.6, p);
 }
 
 /* keeper throws it out to a teammate instead of hoofing every time */
+/* a keeper who has just let go of it cannot grab his own throw straight back:
+   that was the loop that left him standing there holding the ball forever */
 function keeperDistribute(gk) {
-  let best = null, bd = 1e9;
+  /* he looks for a man in space, not simply the nearest shirt, and he prefers
+     one who is ahead of him so the throw starts an attack */
+  let best = null, bestScore = -1e9;
+  const dir = side(gk.team);
   for (const q of players) {
-    if (q.team !== gk.team || q === gk || q.role === 'GK' || q.down > 0) continue;
+    if (q.team !== gk.team || q === gk || q.role === 'GK' || q.down > 0 || q.off) continue;
     const d = q.pos.distanceTo(gk.pos);
-    if (d < bd) { bd = d; best = q; }
+    if (d > 55) continue;
+    const open = Math.min(...players.filter(o => o.team !== gk.team)
+      .map(o => o.pos.distanceTo(q.pos)), 30);
+    const fwd = (q.pos.x - gk.pos.x) * dir;
+    const s = open * 1.1 + fwd * 0.5 - d * 0.15;
+    if (s > bestScore) { bestScore = s; best = q; }
   }
-  if (best && bd < 55) {
-    const lead = new THREE.Vector3(best.pos.x + best.vel.x * 0.4, 0, best.pos.z + best.vel.z * 0.4);
-    const dist = gk.pos.distanceTo(lead);
-    const pw = THREE.MathUtils.clamp(Math.sqrt(2 * ROLL_DECEL * dist) * 1.15, 8, 24);
-    ballTo(lead, pw, dist > 18 ? 3.2 : 1.2, gk);
-    return;
-  }
-  clearBall(gk);
+  if (!best) { clearBall(gk); gk.throwT = 1.0; return; }
+  const lead = new THREE.Vector3(best.pos.x + best.vel.x * 0.45, 0, best.pos.z + best.vel.z * 0.45);
+  const dist = gk.pos.distanceTo(lead);
+  /* a throw is flat and quick, a long one is rolled out along the ground */
+  const pw = THREE.MathUtils.clamp(11 + dist * 0.42, 12, 26);
+  const lift = dist > 26 ? 3.0 : 0.5;
+  ballTo(lead, pw, lift, gk);
+  gk.throwT = 1.2;                 // he is out of the catching business for a moment
+  gk.kickT = 0.3;
+  gk.holdTotal = 0;
+  best.receiveT = Math.max(best.receiveT || 0, dist / Math.max(6, pw) + 0.8);
+  best.receiveAt = lead.clone();
+  match.lastTouchTeam = gk.team;
+  if (match.phase === 'play') showHint('Keeper throws it out', 900);
 }
 
 function giveBall(p) {
@@ -1468,6 +1664,7 @@ function giveBall(p) {
   ball.vel.set(0, 0, 0);
   ball.pos.y = BALL_R;
   ball.lastKicker = p;
+  p.receiveT = 0;
   /* a real first touch: the ball settles in front of him from wherever it arrived
      instead of snapping to the carry point */
   if (!p.carry) p.carry = new THREE.Vector3();
@@ -1530,6 +1727,18 @@ function thinkAI(p, dt) {
     return;
   }
 
+  /* a lofted ball is on its way to him: run onto the landing spot and take it
+     down, instead of watching it land */
+  if (p.receiveT > 0 && !ball.owner) {
+    p.receiveT = Math.max(0, p.receiveT - dt);
+    const ra = p.receiveAt;
+    if (ra) {
+      const d = Math.hypot(ra.x - p.pos.x, ra.z - p.pos.z);
+      if (d > 0.55) steerTo(p, ra.x, ra.z, 1.0, dt);
+      else p.vel.multiplyScalar(1 - Math.min(1, dt * 6));
+      return;
+    }
+  }
   if (ball.owner === p) {
     // on the ball
     const distGoal = p.pos.distanceTo(myGoal);
@@ -1545,7 +1754,7 @@ function thinkAI(p, dt) {
   }
 
   /* a ball in the air around head height: go and attack it */
-  if (!ball.owner && !p.air && !p.strike && ball.pos.y > 1.15 && ball.pos.y < 2.35) {
+  if (!ball.owner && !p.air && !p.strike && p.receiveT <= 0 && ball.pos.y > 1.15 && ball.pos.y < 2.35) {
     const ad = Math.hypot(ball.pos.x - p.pos.x, ball.pos.z - p.pos.z);
     if (ad < 1.45 && Math.random() < dt * 5) { if (airStrike(p, 0.9)) return; }
   }
@@ -1847,24 +2056,25 @@ function animatePlayer(p, dt) {
 
   if (p.strike) {
     const t = p.strike.t;
-    if (t < STRIKE.wind) {                       // 1: plant and draw the leg back
-      const k = t / STRIKE.wind;
+    const ST = strikeT(p.strike);
+    if (t < ST.wind) {                          // 1: plant and draw the leg back
+      const k = t / ST.wind;
       ease(p.legR.rotation, 'x', 0.62 * k, 26, dt);
       ease(p.kneeR.rotation, 'x', 0.95 * k, 26, dt);
       ease(p.legL.rotation, 'x', -0.26 * k, 22, dt);
       ease(p.armL.rotation, 'x', -0.55 * k, 18, dt);
       ease(p.armR.rotation, 'x', 0.55 * k, 18, dt);
       ease(mesh.rotation, 'x', -0.12 * k, 16, dt);
-    } else if (t < STRIKE.contact) {             // 2: strike, foot through the ball
-      const k = (t - STRIKE.wind) / (STRIKE.contact - STRIKE.wind);
+    } else if (t < ST.contact) {                 // 2: strike, foot through the ball
+      const k = (t - ST.wind) / (ST.contact - ST.wind);
       ease(p.legR.rotation, 'x', 0.62 - 1.9 * k, 34, dt);
       ease(p.kneeR.rotation, 'x', 0.95 - 0.85 * k, 30, dt);
       ease(p.legL.rotation, 'x', -0.26 + 0.10 * k, 26, dt);
       ease(p.armL.rotation, 'x', -0.55 - 0.55 * k, 24, dt);
       ease(p.armR.rotation, 'x', 0.55 - 0.25 * k, 24, dt);
       ease(mesh.rotation, 'x', -0.12 + 0.20 * k, 20, dt);
-    } else if (t < STRIKE.follow) {              // 3: follow through, leg up and across
-      const k = (t - STRIKE.contact) / (STRIKE.follow - STRIKE.contact);
+    } else if (t < ST.follow) {                  // 3: follow through, leg up and across
+      const k = (t - ST.contact) / (ST.follow - ST.contact);
       ease(p.legR.rotation, 'x', -1.28 - 0.40 * k, 18, dt);
       ease(p.kneeR.rotation, 'x', 0.10 + 0.50 * k, 18, dt);
       ease(p.legL.rotation, 'x', -0.16, 16, dt);
@@ -1872,7 +2082,7 @@ function animatePlayer(p, dt) {
       ease(p.armR.rotation, 'x', 0.30, 16, dt);
       ease(mesh.rotation, 'x', 0.08 - 0.05 * k, 14, dt);
     } else {                                     // 4: recover onto the run
-      const k = (t - STRIKE.follow) / (STRIKE.end - STRIKE.follow);
+      const k = (t - ST.follow) / (ST.end - ST.follow);
       ease(p.legR.rotation, 'x', -1.68 + 1.40 * k, 12, dt);
       ease(p.kneeR.rotation, 'x', 0.60 - 0.40 * k, 12, dt);
       ease(p.legL.rotation, 'x', -0.16 + 0.20 * k, 12, dt);
@@ -2004,6 +2214,10 @@ function updateBallPhysics(dt) {
       const lift = Math.min(1, p.holdTimer * 5);
       ball.pos.set(p.pos.x + fx * 0.30, BALL_R + lift * 1.15, p.pos.z + fz * 0.30);
       if (p.holdTimer > (match.saveCam > 0 ? 1.9 : 1.0)) { p.holdTimer = 0; keeperDistribute(p); }
+      /* the watchdog: however the close up and the re-catches line up, the ball
+         never stays in his hands past four seconds of play */
+      p.holdTotal = (p.holdTotal || 0) + dt;
+      if (p.holdTotal > 4) { p.holdTotal = 0; p.holdTimer = 0; keeperDistribute(p); }
     }
   } else {
     ball.vel.y -= GRAVITY * dt;
@@ -2097,6 +2311,7 @@ function tryPossession(dt) {
   for (const p of players) {
     if (p.kickCd > 0 || p.off) continue;
     const isGK = p.role === 'GK';
+    if (isGK && p.throwT > 0) continue;          // he has only just thrown it out
     if (ball.cooldown > 0 && !isGK) continue;   // the kick cooldown must not lock a keeper out of a save
     const d = Math.hypot(p.pos.x - ball.pos.x, p.pos.z - ball.pos.z);
     const reach = isGK ? (p.dive > 0 ? 1.15 : 1.5) : 1.2;
@@ -2980,33 +3195,151 @@ function bindBtn(id, onDown, onUp, alwaysLive) {
   el.addEventListener('pointerleave', up);
 }
 
-/* press and hold to charge power, release to play the ball */
-const charge = { on: false, t: 0, kind: null };
+/* =========================================================
+   PASS and SHOOT: one button each, the drag direction picks the action
+     tap PASS   ground pass        drag PASS up    lofted pass
+     tap SHOOT  normal shot        drag SHOOT down driven shot
+     drag SHOOT up  lob shot       drag SHOOT left  power shot
+     drag SHOOT right  fake shot
+   The gesture is read from where the finger travelled, and the action fires
+   exactly once, on release. A touch that never leaves the button is a tap.
+   ========================================================= */
+const DRAG_MIN = 13;                 // px of travel before a touch is a drag, not a tap
+const charge = { on: false, t: 0, kind: null, gesture: 'tap', count: 0, last: null };
 const CHARGE_MAX = 0.9;
 const powerEl = document.getElementById('power');
+const powerFillEl = document.getElementById('powerfill');
+const powerLabelEl = document.getElementById('powerlabel');
+const powerPctEl = document.getElementById('powerpct');
+
+const ACTION_LABEL = {
+  shoot: { tap: 'SHOT', up: 'LOB SHOT', down: 'DRIVEN SHOT', left: 'POWER SHOT', right: 'FAKE SHOT' },
+  pass: { tap: 'GROUND PASS', up: 'LOFTED PASS' },
+  through: { tap: 'THROUGH BALL' }
+};
+
+function powerShow(kind, gesture) {
+  if (!powerEl) return;
+  powerEl.classList.add('show');
+  powerEl.classList.toggle('act-pass', kind === 'pass');
+  powerEl.classList.toggle('act-through', kind === 'through');
+  if (powerLabelEl) powerLabelEl.textContent = (ACTION_LABEL[kind] || {})[gesture] || 'POWER';
+  if (powerFillEl) powerFillEl.style.width = '0%';
+  if (powerPctEl) powerPctEl.textContent = '0%';
+}
+function powerHide() { if (powerEl) powerEl.classList.remove('show'); }
+function powerPaint() {
+  const v = Math.min(1, charge.t / CHARGE_MAX);
+  if (powerFillEl) powerFillEl.style.width = Math.round(v * 100) + '%';
+  if (powerPctEl) powerPctEl.textContent = Math.round(v * 100) + '%';
+}
+
 function startCharge(kind) {
   if (charge.on || controlled.down > 0) return;
-  charge.on = true; charge.t = 0; charge.kind = kind;
-  if (powerEl) { powerEl.classList.add('show'); powerEl.firstElementChild.style.width = '0%'; }
+  charge.on = true; charge.t = 0; charge.kind = kind; charge.gesture = 'tap';
+  powerShow(kind, 'tap');
 }
-function releaseCharge() {
+function cancelCharge() {
+  charge.on = false; charge.kind = null; charge.gesture = 'tap';
+  powerHide();
+}
+/* holding the button still adds weight to whatever the gesture does: a quick tap
+   is a clean normal action, a longer hold is struck harder */
+function chargeMul() { return 0.9 + Math.min(1, charge.t / CHARGE_MAX) * 0.3; }
+
+/* the direction a drag means on each button. The dominant axis wins, and a dead
+   diagonal is not a direction at all: it falls back to the tap action, so a sloppy
+   diagonal can never fire a random shot. PASS has only one drag action, so any
+   clearly upward travel is a lofted pass and can never become a ground pass. */
+function classifyGesture(kind, dx, dy) {
+  const ax = Math.abs(dx), ay = Math.abs(dy);
+  if (Math.hypot(dx, dy) < DRAG_MIN) return 'tap';
+  if (kind === 'pass') return (dy < 0 && ay >= DRAG_MIN * 0.75 && ay >= ax * 0.55) ? 'up' : 'tap';
+  if (kind === 'through') return 'tap';
+  if (ay >= ax * 1.15) return dy < 0 ? 'up' : 'down';
+  if (ax >= ay * 1.15) return dx < 0 ? 'left' : 'right';
+  return 'tap';
+}
+
+function releaseCharge(gesture) {
   if (!charge.on) return;
-  const mul = 0.5 + Math.min(1, charge.t / CHARGE_MAX) * 0.7;
+  const mul = chargeMul();
   const kind = charge.kind;
-  charge.on = false; charge.kind = null;
-  if (powerEl) powerEl.classList.remove('show');
+  const g = gesture || charge.gesture || 'tap';
+  charge.on = false; charge.kind = null; charge.gesture = 'tap';
+  charge.count = (charge.count || 0) + 1;        // one gesture, one action
+  charge.last = { kind: kind, gesture: g, mul: mul, held: charge.t };
+  powerHide();
   if (kind === 'shoot') {
-    if (ball.owner === controlled) shoot(controlled, mul);
-    else if (airStrike(controlled, mul)) { /* header or volley struck */ }
-    else if (controlled.pos.distanceTo(ball.pos) < 2.2) { giveBall(controlled); shoot(controlled, mul); }
+    if (g === 'down') drivenShot(controlled, mul);
+    else if (g === 'up') lobShot(controlled, mul);
+    else if (g === 'left') powerShot(controlled, mul);
+    else if (g === 'right') fakeShot(controlled);
+    else normalShot(controlled, mul);
   } else if (kind === 'pass') {
-    if (ball.owner === controlled) pass(controlled, false, mul);
+    if (g === 'up') loftedPass(controlled, mul);
+    else if (ball.owner === controlled) pass(controlled, false, mul);
   } else if (kind === 'through') {
     if (ball.owner === controlled) pass(controlled, true, mul);
   }
 }
-bindBtn('bShoot', () => startCharge('shoot'), () => releaseCharge());
-bindBtn('bPass', () => startCharge('pass'), () => releaseCharge());
+
+/* the gesture pad: the pointer is captured on the button, so dragging off it keeps
+   the gesture alive instead of ending it the way a pointerleave used to */
+function bindGestureBtn(id, kind) {
+  const el = document.getElementById(id);
+  if (!el) return;
+  let g = null;
+  const clearDirs = () => el.classList.remove('dir-up', 'dir-down', 'dir-left', 'dir-right');
+  const paint = (dir) => {
+    clearDirs();
+    if (dir !== 'tap') el.classList.add('dir-' + dir);
+    if (powerLabelEl) powerLabelEl.textContent = (ACTION_LABEL[kind] || {})[dir] || 'POWER';
+  };
+  const down = (e) => {
+    if (modeLock > 0) return;
+    if (g) return;                                   // one finger, one gesture
+    e.preventDefault();
+    sfx.resume();
+    el.classList.add('on');
+    try { el.setPointerCapture(e.pointerId); } catch (_) { /* capture is best effort */ }
+    g = { id: e.pointerId, x0: e.clientX, y0: e.clientY, dir: 'tap' };
+    startCharge(kind);
+    paint('tap');
+  };
+  const move = (e) => {
+    if (!g || e.pointerId !== g.id) return;
+    const dir = classifyGesture(kind, e.clientX - g.x0, e.clientY - g.y0);
+    if (dir !== g.dir) { g.dir = dir; paint(dir); }
+  };
+  const up = (e) => {
+    if (!g || (e && e.pointerId !== g.id)) return;
+    const dir = g.dir;
+    g = null;
+    el.classList.remove('on');
+    clearDirs();
+    releaseCharge(dir);
+  };
+  const cancel = (e) => {
+    if (!g || (e && e.pointerId !== g.id)) return;
+    g = null;
+    el.classList.remove('on');
+    clearDirs();
+    cancelCharge();
+  };
+  el.addEventListener('pointerdown', down);
+  el.addEventListener('pointermove', move);
+  el.addEventListener('pointerup', up);
+  el.addEventListener('pointercancel', cancel);
+  /* a captured pointer already comes back to the element; these window listeners
+     only matter on the odd browser that refuses capture */
+  window.addEventListener('pointermove', move);
+  window.addEventListener('pointerup', up);
+  window.addEventListener('pointercancel', cancel);
+}
+
+bindGestureBtn('bShoot', 'shoot');
+bindGestureBtn('bPass', 'pass');
 bindBtn('bThrough', () => startCharge('through'), () => releaseCharge());
 /* SPRINT is the big button now: hold to sprint, and a short tap switches player
    when he is not on the ball. The switch fires on release so a sprint hold can
@@ -3445,8 +3778,9 @@ function updateMatch(dt) {
       if (p.kickCd > 0) p.kickCd -= dt;
       if (p.strike) {
         p.strike.t += dt;
-        if (!p.strike.hit && p.strike.t >= STRIKE.contact) { p.strike.hit = true; releaseStrike(p); }
-        if (p.strike.t >= STRIKE.end) p.strike = null;
+        const ST = strikeT(p.strike);
+        if (!p.strike.hit && p.strike.t >= ST.contact) { p.strike.hit = true; releaseStrike(p); }
+        if (p.strike.t >= ST.end) p.strike = null;
       }
       if (p.air) {
         p.air.t += dt;
@@ -3455,6 +3789,7 @@ function updateMatch(dt) {
         if (p.air.t >= A.end) p.air = null;
       }
       if (p.tackleCd > 0) p.tackleCd -= dt;
+      if (p.throwT > 0) p.throwT = Math.max(0, p.throwT - dt);
       if (waiting) {
         // nobody moves and nobody can nick the ball before the whistle,
         // except the team running to the scorer to celebrate
@@ -3506,7 +3841,7 @@ function updateMatch(dt) {
     }
     if (charge.on) {
       charge.t += dt;
-      if (powerEl) powerEl.firstElementChild.style.width = Math.round(Math.min(1, charge.t / CHARGE_MAX) * 100) + '%';
+      powerPaint();
     }
     if (pendingOffside) { pendingOffside.t -= dt; if (pendingOffside.t <= 0) pendingOffside = null; }
     if (flickCollectT > 0) {
@@ -4288,6 +4623,8 @@ window.__fb = {
   get diff() { return DIFF; },
   startMatch, startIntro, goMenu,
   pass, shoot, clearBall, giveBall, doTackle, hardTackle, switchPlayer, updateMode, airStrike,
+  normalShot, drivenShot, lobShot, powerShot, fakeShot, loftedPass, loftedTarget, classifyGesture,
+  get charge() { return charge; }, get powerEl() { return powerEl; }, startCharge, releaseCharge,
   awardPenalty, beginRestart, armSwipeKick, strikeSetPiece, get swipeKick() { return swipeKick; },
   offsideBlocker, get offsideExempt() { return offsideExempt; },
   bookPlayer, sendOff, beginRestart, isOffside, placeWall, statsHtml,
