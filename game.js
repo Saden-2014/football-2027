@@ -7211,6 +7211,7 @@ function openPack(id) {
     taken.add(c.name);
     pulled.push(c);
   }
+  APP._lastPull = pulled;
   APP.club = clubList().concat(pulled);
   /* a signing joins the bench, so he can be put on the pitch from Team Management */
   const sq = squadNow();
@@ -7239,6 +7240,8 @@ function closePack() {
   const ov = document.getElementById('ovPack');
   if (ov) ov.classList.remove('show');
   renderPacks();
+  const n = (APP._lastPull || []).length;
+  if (n) toast(n + (n === 1 ? ' player' : ' players') + ' added to your bench');
 }
 (function wirePacks() {
   const b = document.getElementById('pkCollect');
@@ -7562,8 +7565,10 @@ function trainingWatch(dt) {
       TRAIN.mates.forEach((m, i) => {
         const sp = TRAIN.boxSpots[i];
         if (!sp) return;
+        /* drill props, not footballers: hold them on their spot. The old nudge
+           pushed them so hard they ended up at the other end of the pitch. */
         const d = Math.hypot(m.pos.x - sp.x, m.pos.z - sp.z);
-        if (d > 1.2 && !m.air) { m.vel.x += (sp.x - m.pos.x) * 0.6; m.vel.z += (sp.z - m.pos.z) * 0.6; }
+        if (d > 2.5 && !m.air) { m.pos.set(sp.x, 0, sp.z); m.vel.set(0, 0, 0); }
       });
     }
     /* the ball has to reach a man in the box: his feet or his head, both count */
