@@ -4190,6 +4190,11 @@ function resolveChallenge(p) {
 
 function doTackle() {
   const p = controlled;
+  /* in the defending drill the challenge is the drill: if he is in reach, it lands */
+  if (match.training && TRAIN.kind === 'defending' && TRAIN.attacker && ball.owner === TRAIN.attacker &&
+      Math.hypot(p.pos.x - TRAIN.attacker.pos.x, p.pos.z - TRAIN.attacker.pos.z) < 3.0) {
+    p.tackleCd = 0.25; giveBall(p); return;
+  }
   if (p.down > 0 || p.slideT > 0 || p.tackleCd > 0 || p.challenge) return;
   p.tackleCd = 0.6;
   startChallenge(p, 'stand');
@@ -4576,7 +4581,8 @@ function updateControlled(dt) {
   // asked to switch off the carrier with the SWITCH button
   if (switchFreeze > 0) switchFreeze = Math.max(0, switchFreeze - dt);
   if (ball.owner !== lastOwnerSeen) { switchFreeze = 0; lastOwnerSeen = ball.owner; }
-  if (ball.owner && ball.owner.team === 1 && ball.owner !== controlled && switchFreeze <= 0) setControlled(ball.owner);
+  if (ball.owner && ball.owner.team === 1 && ball.owner !== controlled && switchFreeze <= 0 &&
+      !(match.training && TRAIN.kind === 'keeper')) setControlled(ball.owner);
 
   /* the stick and the keys both speak screen language: x is right, y is up
      the screen. Convert once, through the camera's own basis, so "up" always
@@ -7192,9 +7198,13 @@ function trainSetup() {
       if (q === gk || q === shooter) continue;
       q.pos.set(q.team === 1 ? -38 : 38, 0, (Math.random() - 0.5) * 30);
     }
-    if (gk) { setControlled(gk); gk.pos.set(HL - 1.4, 0, 0); gk.vel.set(0, 0, 0); }
-    if (shooter) { shooter.pos.set(HL - 17, 0, (Math.random() - 0.5) * 9); shooter.vel.set(0, 0, 0); giveBall(shooter); }
+    /* the keeper defends the goal our team defends, and the away shooter attacks
+       that same goal: the old setup had him shooting at the far one */
+    if (gk) { setControlled(gk); gk.pos.set(-HL + 1.4, 0, 0); gk.vel.set(0, 0, 0); }
+    if (shooter) { shooter.pos.set(-HL + 17, 0, (Math.random() - 0.5) * 9); shooter.vel.set(0, 0, 0); giveBall(shooter); }
     TRAIN.shooter = shooter || null;
+    TRAIN.keeper = gk || null;
+    TRAIN.touch = false;
     TRAIN.shootT = 1.1;                 // he takes it a moment after you set yourself
   } else if (kind === 'dribbling') {
     /* two men in the way, nobody else near: the drill is carrying it past them */
@@ -7263,6 +7273,8 @@ function trainHud() {
 
 function startTraining(kind) {
   const st = trainStore()[kind];
+  /* the old keeper rule credited outfielder pickups as saves: those numbers were wrong */
+  if (kind === 'keeper' && !st.resetV2) { st.best = 0; st.goals = 0; st.shots = 0; st.resetV2 = true; saveApp(); }
   APP.setup.diff = st.diff || 'pro';
   applyDifficulty();
   TRAIN.on = true; TRAIN.kind = kind; TRAIN.shots = 0; TRAIN.goals = 0; TRAIN.wait = 0; TRAIN.last = '';
@@ -7300,16 +7312,29 @@ function trainingWatch(dt) {
   if (TRAIN.kind === 'keeper') {
     if (TRAIN.shootT > 0) {
       TRAIN.shootT -= dt;
-      if (TRAIN.shootT <= 0 && TRAIN.shooter && ball.owner === TRAIN.shooter) shoot(TRAIN.shooter);
+      if (TRAIN.shootT <= 0 && TRAIN.shooter && ball.owner === TRAIN.shooter) {
+        shoot(TRAIN.shooter);
+        /* he aims at a corner, not at the keeper: otherwise every shot is straight
+           at a keeper standing on his line and the drill saves itself */
+        const gx = -HL, tz = (Math.random() < 0.5 ? -1 : 1) * (2.4 + Math.random() * 1.6);
+        const dx = gx - ball.pos.x, dz = tz - ball.pos.z, dd = Math.hypot(dx, dz) || 1;
+        const sp = Math.hypot(ball.vel.x, ball.vel.z) || 24;
+        ball.vel.x = dx / dd * sp; ball.vel.z = dz / dd * sp;
+      }
       return;                          // nothing counts until he has struck it
     }
     if (match.scoreAway > TRAIN.refAway) { trainRecord('GOAL'); return; }        // beaten
-    /* the engine's own save state, a ball he held, or a ball parried to a defender */
-    if ((match.saveCam || 0) > 0) { trainRecord('SAVED'); return; }
-    if (ball.owner && ball.owner.role === 'GK') { trainRecord('SAVED'); return; }
-    if (ball.owner && ball.owner.team === 1 && ball.owner.role !== 'GK') { trainRecord('SAVED'); return; }
-    if (Math.abs(ball.pos.x) > HL + 0.6 || Math.abs(ball.pos.z) > HW + 0.6) { trainRecord('SAVED'); return; }  // wide of the goal
+    const gk = TRAIN.keeper || controlled;
+    /* he touched it, and it did not go in: that is a save, whoever picks it up after */
+    if (gk && !ball.owner && ball.pos.y < 2.6 &&
+        Math.hypot(ball.pos.x - gk.pos.x, ball.pos.z - gk.pos.z) < 2.6) TRAIN.touch = true;
+    if ((match.saveCam || 0) > 0) { trainRecord('SAVED'); return; }              // the engine's own save state
+    if (ball.owner && ball.owner === gk) { trainRecord('SAVED'); return; }       // he held it
+    if (TRAIN.touch && (Math.abs(ball.pos.x) > HL + 0.6 || Math.abs(ball.pos.z) > HW + 0.6)) { trainRecord('SAVED'); return; }
+    if (TRAIN.touch && ball.owner && ball.owner.team === 1) { trainRecord('SAVED'); return; }
+    /* the ball is nowhere near his goal: that is a miss by the shooter, not a save */
     if (ball.owner && ball.owner.team === -1 && TRAIN.t > 2.5) { trainRecord('MISS'); return; }
+    if (ball.owner && ball.owner.team === 1 && ball.owner !== gk && TRAIN.t > 4) { trainRecord('MISS'); return; }
     if (TRAIN.t > 9) { trainRecord('MISS'); return; }
     return;
   }
@@ -7325,6 +7350,9 @@ function trainingWatch(dt) {
   }
   if (TRAIN.kind === 'defending') {
     if (ball.owner === controlled) { trainRecord('GOAL'); return; }        // GOAL here reads as WON
+    /* he lost it to anyone at all: the attempt is over */
+    if (TRAIN.attacker && ball.owner && ball.owner !== TRAIN.attacker && ball.owner !== controlled) { trainRecord('MISS'); return; }
+    if (TRAIN.attacker && !ball.owner && Math.abs(ball.pos.x - TRAIN.attacker.pos.x) > 6) { trainRecord('MISS'); return; }
     if (TRAIN.attacker && TRAIN.attacker.pos.x < -9) { trainRecord('MISS'); return; }
     if (TRAIN.t > 10) { trainRecord('MISS'); return; }
     return;
