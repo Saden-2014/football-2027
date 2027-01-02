@@ -3540,6 +3540,9 @@ function buildTeamPickers() {
 }
 function showHint(text, ms) { elHint.textContent = text; elHint.classList.add('show'); hintTimer = (ms || 1500) / 1000; }
 function showBanner(text, sub) {
+  /* a header is often headed straight at the keeper, and his save banner used to
+     wipe the header banner in the same frame: let the header be seen first */
+  if (elBannerMain.textContent === 'HEADER!' && bannerTimer > 1.2 && text !== 'HEADER!') return;
   elBannerMain.textContent = text;
   elBannerSub.textContent = sub || '';
   elBanner.classList.add('show');
