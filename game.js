@@ -7130,6 +7130,10 @@ const SIGN_NAMES = ['Rami', 'Hazem', 'Bilal', 'Anas', 'Marwan', 'Yehia', 'Amr', 
   'Luca', 'Mateo', 'Diego', 'Nico', 'Tomas', 'Andre', 'Rui', 'Ivan', 'Pavel', 'Marko',
   'Sami', 'Yannis', 'Kofi', 'Musa', 'Junior', 'Elias', 'Oskar', 'Viktor', 'Dario', 'Emre'];
 const SIGN_ROLES = ['GK', 'DEF', 'DEF', 'MID', 'MID', 'ATT'];
+const NATS = ['EGY', 'BRA', 'ARG', 'POR', 'FRA', 'ESP', 'ENG', 'NGA', 'GHA', 'MAR', 'SEN', 'ITA', 'GER', 'NED', 'BEL', 'CRO', 'SRB', 'DEN', 'SWE', 'TUR'];
+function natOf(name) { return NATS[nameHash(name) % NATS.length]; }
+const SIGN_SURNAMES = ['Bakr', 'Fahmy', 'Nasser', 'Halim', 'Zaki', 'Sobhi', 'Mansour', 'Riad', 'Darwish', 'Farid',
+  'Costa', 'Silva', 'Moro', 'Kovac', 'Petrov', 'Rossi', 'Duarte', 'Vega', 'Lind', 'Bakke'];
 
 function clubList() { if (!Array.isArray(APP.club)) APP.club = []; return APP.club; }
 
@@ -7145,18 +7149,22 @@ function roleBag(n) {
 function rollSigning(band, role, taken) {
   const used = taken || new Set(clubList().map(c => c.name).concat(HOME_NAMES).concat(BENCH_NAMES));
   let best = null;
-  for (let tries = 0; tries < 40; tries++) {
-    const name = SIGN_NAMES[Math.floor(Math.random() * SIGN_NAMES.length)];
+  for (let tries = 0; tries < 240; tries++) {
+    /* a first name, or a first name with a surname: the surname changes the hash, which
+       is what lets a gold pack actually reach its band instead of settling for nearest */
+    const first = SIGN_NAMES[Math.floor(Math.random() * SIGN_NAMES.length)];
+    const name = tries % 3 === 0 ? first
+      : first + ' ' + SIGN_SURNAMES[Math.floor(Math.random() * SIGN_SURNAMES.length)];
     if (used.has(name)) continue;
     if (!role) role = SIGN_ROLES[Math.floor(Math.random() * SIGN_ROLES.length)];
     const prof = playerProfile(name, 0, role);
     const ovr = prof.ovr;
-    if (ovr >= band.min && ovr <= band.max) return { name, role, ovr, pace: prof.pace, sho: prof.sho, pas: prof.pas, dri: prof.dri, def: prof.def, phy: prof.phy };
+    if (ovr >= band.min && ovr <= band.max) return { name, role, nat: natOf(name), ovr, pace: prof.pace, sho: prof.sho, pas: prof.pas, dri: prof.dri, def: prof.def, phy: prof.phy };
     const miss = ovr < band.min ? band.min - ovr : ovr - band.max;
     if (!best || miss < best.miss) best = { name, role, ovr, miss, prof };
   }
-  if (best) return { name: best.name, role: best.role, ovr: best.ovr, pace: best.prof.pace, sho: best.prof.sho, pas: best.prof.pas, dri: best.prof.dri, def: best.prof.def, phy: best.prof.phy };
-  return { name: SIGN_NAMES[0], role: 'MID', ovr: band.min };
+  if (best) return { name: best.name, role: best.role, nat: natOf(best.name), ovr: best.ovr, pace: best.prof.pace, sho: best.prof.sho, pas: best.prof.pas, dri: best.prof.dri, def: best.prof.def, phy: best.prof.phy };
+  return { name: SIGN_NAMES[0], role: 'MID', nat: natOf(SIGN_NAMES[0]), ovr: band.min };
 }
 
 function renderPacks() {
@@ -7227,13 +7235,58 @@ function openPack(id) {
   const cards = document.getElementById('pkCards');
   const title = document.getElementById('pkTitle');
   if (title) title.textContent = p.name;
-  if (cards) {
-    cards.innerHTML = pulled.map((c, i) =>
-      '<div class="pk-rc ' + p.tier + '" style="animation-delay:' + (i * 0.22) + 's">' +
-      '<b>' + c.ovr + '</b><u>' + c.name + '</u><s>' + c.role + '</s></div>').join('');
-  }
   if (ov) ov.classList.add('show');
   sfx.whistle();
+  /* one player at a time: name, nationality, position, rating, then the card */
+  pkSeq = { list: pulled, pack: p, i: 0, step: 0, timer: null };
+  const collect = document.getElementById('pkCollect');
+  if (collect) collect.style.display = 'none';
+  pkStep();
+}
+
+let pkSeq = null;
+function pkDraw() {
+  const s = pkSeq; if (!s) return;
+  const box = document.getElementById('pkCards');
+  const c = s.list[s.i];
+  if (!c) return;
+  box.innerHTML =
+    '<div class="pk-one ' + s.pack.tier + '">' +
+      '<div class="pk-l pk-n">' + c.name + '</div>' +
+      '<div class="pk-l pk-nat">' + c.nat + '</div>' +
+      '<div class="pk-l pk-pos">' + c.role + '</div>' +
+      '<div class="pk-l pk-ovr">' + c.ovr + '</div>' +
+    '</div>';
+  const els = box.querySelectorAll('.pk-l');
+  for (let i = 0; i <= s.step && i < els.length; i++) els[i].classList.add('on');
+  if (s.step >= els.length) box.querySelector('.pk-one').classList.add('full');
+  const t = document.getElementById('pkTitle');
+  if (t) t.textContent = s.pack.name + '  \u00B7  ' + (s.i + 1) + ' / ' + s.list.length;
+}
+
+function pkStep() {
+  const s = pkSeq; if (!s) return;
+  clearTimeout(s.timer);
+  pkDraw();
+  s.timer = setTimeout(() => {
+    const lines = 4;
+    if (s.step < lines) { s.step++; pkStep(); return; }
+    /* the card has been shown: next player, or collect */
+    if (s.i + 1 < s.list.length) {
+      s.i++; s.step = 0;
+      s.timer = setTimeout(pkStep, 320);
+    } else {
+      const b = document.getElementById('pkCollect');
+      if (b) b.style.display = '';
+    }
+  }, s.step === 0 ? 420 : 460);
+}
+
+function pkSkip() {                    // a tap moves it on
+  const s = pkSeq; if (!s) return;
+  clearTimeout(s.timer);
+  if (s.step < 4) { s.step++; pkStep(); }
+  else if (s.i + 1 < s.list.length) { s.i++; s.step = 0; pkStep(); }
 }
 
 function closePack() {
@@ -7247,7 +7300,10 @@ function closePack() {
   const b = document.getElementById('pkCollect');
   if (b) b.onclick = closePack;
   const ov = document.getElementById('ovPack');
-  if (ov) ov.addEventListener('pointerdown', (e) => { if (e.target === ov) closePack(); });
+  if (ov) ov.addEventListener('pointerdown', (e) => {
+    if (e.target === ov) closePack();
+    else if (!e.target.closest('#pkCollect')) pkSkip();
+  });
 })();
 
 /* ---------------------------------------------------------

@@ -301,6 +301,24 @@
   .pk-rc u{text-decoration:none;font:800 11px system-ui,sans-serif;letter-spacing:.5px}
   .pk-rc s{text-decoration:none;font:700 9px system-ui,sans-serif;color:#9dbde6}
   @keyframes pkIn{to{opacity:1;transform:none}}
+  /* one player at a time, a line at a time */
+  .pk-one{width:200px;min-height:170px;border-radius:14px;padding:12px 10px;display:flex;flex-direction:column;align-items:center;
+    justify-content:center;gap:4px;background:linear-gradient(180deg,rgba(22,44,80,.98),rgba(8,18,34,.98));
+    border:1px solid rgba(120,175,255,.35);transition:border-color .25s,box-shadow .25s}
+  .pk-one.gold{border-color:rgba(255,212,94,.6)}
+  .pk-one.silver{border-color:rgba(200,225,255,.55)}
+  .pk-one.full{border-color:#ffd45e;box-shadow:0 0 26px rgba(255,212,94,.3)}
+  .pk-l{opacity:0;transform:translateY(6px);transition:opacity .22s ease,transform .22s ease;color:#e8f1ff}
+  .pk-l.on{opacity:1;transform:none}
+  .pk-n{font:900 15px system-ui,sans-serif;letter-spacing:1px}
+  .pk-nat{font:800 10px system-ui,sans-serif;letter-spacing:2px;color:#9dbde6}
+  .pk-pos{font:800 10px system-ui,sans-serif;letter-spacing:2px;color:#8fb4e8}
+  .pk-ovr{font:900 34px system-ui,sans-serif;color:#ffd45e;line-height:1}
+  @media (max-height:430px){
+    .pk-one{width:170px;min-height:140px;padding:8px}
+    .pk-ovr{font-size:28px}
+    .pk-n{font-size:13px}
+  }
   @media (max-height:430px){
     .pk-rc{width:84px;height:118px}
     .pk-rc b{font-size:18px}
