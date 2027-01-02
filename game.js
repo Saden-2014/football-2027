@@ -3240,13 +3240,13 @@ function anHtml(both) {
   const head = both
     ? '<div class="anr anh"><span>HALF</span><b>1ST</b><b>2ND</b></div>'
     : '<div class="anr anh"><span>FIRST HALF</span><b>1ST</b></div>';
-  const d = (x) => Math.round(x.dist) + ' m';
+  const d = (x) => String(Math.round(x.dist));
   const s = (x) => Math.round(x.stam * 100) + '%';
   const p = (x) => x.passesOk + '/' + x.passes;
   const du = (x) => x.duelsWon + '/' + x.duels;
   return '<h4>ANALYSIS \u00b7 ' + name + '</h4>'
     + head
-    + row('DISTANCE RUN', d(a.h1), d(a.h2))
+    + row('DISTANCE (m)', d(a.h1), d(a.h2))
     + row('LOWEST STAMINA', s(a.h1), s(a.h2))
     + row('PASSES', p(a.h1), p(a.h2))
     + row('DUELS WON', du(a.h1), du(a.h2));
@@ -3257,8 +3257,11 @@ function statsHtml() {
   const total = Math.max(1, st.possH + st.possA);
   const ph = Math.round(st.possH / total * 100);
   const row = (label, a, b) => '<div class="srow"><b>' + a + '</b><span>' + label + '</span><b>' + b + '</b></div>';
+  /* the possession bar is the one wide graphic in the card: on a 320 high phone the
+     percentages already say it, so it is dropped there and the card stays short */
+  const bar = window.innerHeight > 400 ? '<div class="sbar"><i style="width:' + ph + '%"></i></div>' : '';
   return row('POSSESSION', ph + '%', (100 - ph) + '%')
-    + '<div class="sbar"><i style="width:' + ph + '%"></i></div>'
+    + bar
     + row('SHOTS', st.shotsH, st.shotsA)
     + row('FOULS', st.foulsH, st.foulsA)
     + row('CARDS', st.cardsH, st.cardsA)
@@ -7927,6 +7930,54 @@ function stopTraining() {
   if (hud) hud.classList.remove('show');
 }
 
+/* the eleven as shirts on a pitch, laid out by the formation the squad is set to.
+   x runs own goal (-1) to opponent goal (+1), z across: so x becomes the vertical
+   position on the panel and z the horizontal one. */
+function shirtSVG(fill, edge) {
+  return '<svg width="30" height="26" viewBox="0 0 30 26">'
+    + '<path d="M10 1 L4 4 L1.5 9.5 L5.5 12 L5.5 25 L24.5 25 L24.5 12 L28.5 9.5 L26 4 L20 1 '
+    + 'L17.5 3.4 Q15 5.6 12.5 3.4 Z" fill="' + fill + '" stroke="' + edge + '" stroke-width="1.1" stroke-linejoin="round"/>'
+    + '</svg>';
+}
+
+function renderPitch(sq, slots) {
+  const el = document.getElementById('tmPitch');
+  if (!el) return;
+  const kit = (typeof HOME_KIT !== 'undefined' && HOME_KIT) ? HOME_KIT : { shirt: 0x2f74ff };
+  const fill = '#' + (kit.shirt >>> 0).toString(16).padStart(6, '0');
+  const edge = 'rgba(255,255,255,.72)';
+  const lines = '<div class="tp-half"></div><div class="tp-circle"></div>'
+    + '<div class="tp-box" style="top:0;width:46%;height:16%;border-top:0"></div>'
+    + '<div class="tp-box" style="bottom:0;width:46%;height:16%;border-bottom:0"></div>';
+  const shirts = sq.lineup.map((n, i) => {
+    const s = slots[i] || { role: 'MID', x: 0, z: 0, num: 0 };
+    const prof = playerProfile(n, i, s.role);
+    const left = 50 + s.z * 44;
+    const top = 50 - s.x * 42;
+    const short = n.split(' ').length > 1 ? n.split(' ').slice(-1)[0] : n;
+    const nm = short.length > 9 ? short.slice(0, 9) : short;
+    return '<div class="tm-shirt' + (sq.captain === i ? ' cap' : '') + '" data-shirt="' + i + '" style="left:' + left.toFixed(1) + '%;top:' + top.toFixed(1) + '%">'
+      + '<span class="sh-ovr">' + prof.ovr + '</span>'
+      + shirtSVG(fill, edge)
+      + '<span class="sh-num">' + (s.num || i + 1) + '</span>'
+      + '<span class="sh-name">' + nm + '</span>'
+      + '<span class="sh-role">' + s.role + '</span>'
+      + '</div>';
+  }).join('');
+  el.innerHTML = lines + shirts;
+  /* tapping a shirt picks that starter, the same pick the list used to make, so a
+     tap on the pitch then a tap on the bench still swaps them */
+  el.querySelectorAll('[data-shirt]').forEach(b => b.onclick = () => {
+    uiClick();
+    const i = parseInt(b.dataset.shirt, 10);
+    tmPick = (tmPick === i ? -1 : i);
+    renderTeamMgmt();
+    if (tmPick >= 0) toast(sq.lineup[i] + ' selected. Tap a sub to bring him on.');
+  });
+  const fn = document.getElementById('tmFormName');
+  if (fn) fn.textContent = sq.form;
+}
+
 function renderTeamMgmt() {
   renderCoins();
   const sq = squadNow();
@@ -7935,6 +7986,7 @@ function renderTeamMgmt() {
   const slots = FORMATIONS[sq.form] || FORMATIONS['4-4-2'];
   forms.innerHTML = Object.keys(FORMATIONS).map(k =>
     '<span class="cp-chip' + (sq.form === k ? ' on' : '') + '" data-form="' + k + '">' + k + '</span>').join('');
+  renderPitch(sq, slots);
   xi.innerHTML = sq.lineup.map((n, i) => {
     const s = slots[i] || { role: 'MID', num: 0 };
     return '<div class="tm-row' + (tmPick === i ? ' sel' : '') + '" data-starter="' + i + '"><b>' + s.num + '</b>' + n +

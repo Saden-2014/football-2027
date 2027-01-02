@@ -699,7 +699,9 @@
   #aimtext{color:#dfe9ff;font-size:11px;letter-spacing:.16em;text-shadow:0 2px 8px #000}
 
   /* match presentation: half time and full time read like a scoreboard */
-  .matchcard{min-width:min(92vw,430px);padding:16px 18px 18px;max-height:calc(100vh - 14px);overflow-y:auto}
+  .matchcard{min-width:min(92vw,430px);padding:16px 18px 18px;max-height:calc(100vh - 14px);overflow-y:auto;scrollbar-width:none}
+  /* no grey scrollbar track down the side of a scoreboard; it still scrolls by drag if it ever has to */
+  .matchcard::-webkit-scrollbar{width:0;height:0}
   /* your match analysis: what you did in each half, in four lines */
   .an{margin-top:8px;border-top:1px solid rgba(120,175,255,.18);padding-top:6px}
   .an h4{margin:0 0 4px;font:800 9px system-ui,sans-serif;letter-spacing:2px;color:#9dbde6}
@@ -710,40 +712,30 @@
   .an .anr.anh span{color:#bfd8ff}
   .mrow{display:flex;gap:8px;margin-top:8px}
   .mrow .btn{flex:1;margin-top:0}
-  /* a phone in landscape is 320 high: the card has to hold score, stats, the analysis
-     and the buttons without a scroll, so everything in it tightens up and the
-     stats and the analysis sit side by side */
-  @media (max-height:400px){
-    .mcols{display:grid;grid-template-columns:1fr 1fr;gap:7px}
-    .mcols .an{margin-top:0;border-top:0;padding-top:0;border-left:1px solid rgba(120,175,255,.18);padding-left:7px}
-    .mcols .an .anr{grid-template-columns:1fr 38px 38px;gap:3px}
-    .mcols .an .anr span{white-space:nowrap;font-size:8px;letter-spacing:.4px}
-    .mcols .an .anr b{font-size:9.5px}
-    .mcols .an h4{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-    .matchcard{padding:7px 12px 8px}
-    .mhead{padding-bottom:2px;margin-bottom:2px;font-size:8px}
-    .mscore{margin-bottom:2px;gap:6px}
-    .mteam{gap:2px}
-    .mteam small{display:none}
-    .mcrest{width:17px;height:17px;border-width:1.5px}
-    .mnum{font-size:20px}
-    .mteam b{font-size:11px}
-    .stats{margin:0 0 4px}
-    .srow{padding:0;font-size:9.5px;line-height:1.2}
-    .srow b{font-size:11px;min-width:26px}
-    .srow span{font-size:9px}
-    .sbar{height:4px;margin:1px 0 3px}
-    .an{margin-top:5px;padding-top:4px}
-    .an h4{font-size:8.5px;margin-bottom:1px;letter-spacing:1.6px}
-    .an .anr{padding:0;line-height:1.15}
-    .an .anr span{font-size:8.5px}
-    .an .anr b{font-size:10px}
-    .btn{padding:5px 10px;font-size:10.5px}
-    .btn.wide{margin-top:7px}
-    #ovFull .btn{margin-top:5px}
-    .mrow{margin-top:2px}
-    #fullLine{font-size:9px;margin:3px 0 2px}
-  }
+  /* half time and full time wear the midnight blue / electric cyan theme */
+  #ovHalf .card,#ovFull .card{background:linear-gradient(180deg,#0B1F3A 0%,#071426 100%);
+    border:1px solid rgba(0,217,255,.34);box-shadow:0 18px 60px rgba(0,0,0,.6),0 0 40px rgba(8,124,255,.18);
+    border-radius:14px}
+  .mhead{border-bottom:1px solid rgba(0,217,255,.18)}
+  .mperiod{color:#00D9FF;font-weight:900;letter-spacing:.26em}
+  .mclock{color:#A9BCD2}
+  /* the analysis: a real stat block, not a raw table */
+  .an{margin-top:8px;padding:6px 8px 7px;border:1px solid rgba(0,217,255,.2);border-radius:10px;
+    background:linear-gradient(180deg,rgba(16,43,76,.72),rgba(7,20,38,.72))}
+  .an h4{margin:0 0 4px;font:900 8.5px system-ui,sans-serif;letter-spacing:2px;color:#00D9FF}
+  .an .anr{display:grid;grid-template-columns:1fr 58px 58px;gap:4px;align-items:center;padding:2px 0}
+  .an .anr span{font:800 8.5px system-ui,sans-serif;letter-spacing:.9px;color:#A9BCD2}
+  .an .anr b{font:900 12px system-ui,sans-serif;color:#F4F8FF;text-align:center;font-variant-numeric:tabular-nums}
+  .an .anr.anh{padding:0 0 2px;border-bottom:1px solid rgba(0,217,255,.14)}
+  .an .anr.anh b{font:800 7.5px system-ui,sans-serif;letter-spacing:1px;color:#42BFFF}
+  .an .anr.anh span{color:#42BFFF}
+  /* a button you can actually hit with a thumb */
+  .btn.wide,.mrow .btn{min-height:44px;display:flex;align-items:center;justify-content:center;
+    background:linear-gradient(180deg,#1E8BFF,#0A62D8);border:1px solid rgba(0,217,255,.5);color:#fff;
+    font-weight:900;letter-spacing:1.2px;border-radius:12px;box-shadow:0 8px 20px rgba(8,124,255,.32);
+    transition:transform .12s ease,box-shadow .12s ease}
+  .btn.wide:active,.mrow .btn:active{transform:translateY(1px) scale(.985);box-shadow:0 3px 10px rgba(8,124,255,.28)}
+  .btn.ghost{background:rgba(16,43,76,.85);border:1px solid rgba(0,217,255,.28);color:#F4F8FF;box-shadow:none}
   .mhead{display:flex;justify-content:space-between;align-items:center;font-size:10px;letter-spacing:.22em;
     color:#9fb6d8;border-bottom:1px solid rgba(255,255,255,.12);padding-bottom:8px;margin-bottom:12px}
   .mperiod{color:#ffd45e}
@@ -799,6 +791,37 @@
 .cp-chip.on{background:linear-gradient(180deg,#2f74ff,#1b4fbf);border-color:#63a6ff;color:#fff}
 .cp-champ{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;flex:1;color:#ffd24a;font-weight:800;font-size:15px;letter-spacing:1px;text-align:center}
 .cp-lbl{font-size:8px;letter-spacing:1.2px;color:#8fb6e8;font-weight:800;margin:0 0 3px}
+  /* a phone in landscape is 320 high: the card has to hold score, stats, the analysis
+     and the buttons without a scroll, so everything tightens up and the team stats
+     become a row of small blocks */
+  @media (max-height:400px){
+    .matchcard{padding:7px 11px 8px}
+    .mcols{display:grid;grid-template-columns:1fr 1.08fr;gap:7px;align-items:start}
+    .mhead{padding-bottom:1px;margin-bottom:2px;font-size:7.5px}
+    .mscore{margin-bottom:3px;gap:5px}
+    .mteam{gap:1px}
+    .mteam small{display:none}
+    .mcrest{width:16px;height:16px;border-width:1.5px}
+    .mnum{font-size:21px}
+    .mteam b{font-size:10.5px}
+    .stats{display:grid;grid-template-columns:repeat(5,1fr);gap:4px;margin:0 0 5px}
+    .srow{flex-direction:column;gap:0;padding:3px 2px;border:1px solid rgba(0,217,255,.16);
+      border-radius:8px;background:rgba(8,26,48,.65)}
+    .srow span{font-size:6.5px;letter-spacing:.4px;order:2;color:#A9BCD2}
+    .srow b{font-size:11px;min-width:0;order:1;color:#F4F8FF}
+    .sbar{display:none!important}
+    .an{margin-top:0;padding:4px 6px 5px}
+    .an .anr{grid-template-columns:1fr 38px 38px;gap:3px;padding:0;line-height:1.18}
+    .an .anr span{font-size:7.5px;white-space:nowrap;letter-spacing:.5px}
+    .an .anr b{font-size:11px}
+    .an h4{font-size:8px;margin-bottom:2px;letter-spacing:1.4px}
+    .btn.wide{min-height:44px;margin-top:6px;font-size:12px}
+    .mrow{margin-top:3px}
+    .mrow .btn{min-height:44px;font-size:11px}
+    .mcols .an{border-left:1px solid rgba(0,217,255,.18);border-top:0;border-right:0;border-bottom:0;border-radius:0;background:none;padding-left:7px}
+    #fullLine{font-size:8.5px;margin:3px 0 2px;color:#A9BCD2;line-height:1.2}
+  }
+
 </style>
 </head>
 <body>
@@ -1071,6 +1094,27 @@ document.addEventListener('pointerdown', function (e) {
 </script>
 
 <style id="appcss">
+/* ================= design tokens =================
+   Midnight blue + electric cyan, in one place. Screens take their colours from
+   these variables, so the whole game can be retuned without hunting hex codes.
+   The pitch stays natural green: blue belongs to the interface, never the grass. */
+:root{
+  --th-bg:#071426;          /* primary background */
+  --th-bg2:#0B1F3A;         /* secondary background */
+  --th-panel:#102B4C;       /* panels and cards */
+  --th-accent:#087CFF;      /* primary accent */
+  --th-cyan:#00D9FF;        /* electric cyan */
+  --th-hi:#42BFFF;          /* highlight */
+  --th-text:#F4F8FF;        /* main text */
+  --th-dim:#A9BCD2;         /* secondary text */
+  --th-ok:#25D98A;          /* success */
+  --th-warn:#FFB547;        /* warning */
+  --th-err:#FF5364;         /* error */
+  --th-edge:rgba(0,217,255,.42);   /* cyan edge for panels */
+  --th-glow:rgba(8,124,255,.28);   /* soft blue glow */
+  --th-r:12px;              /* the one corner radius */
+  --th-gap:8px;             /* the one spacing step */
+}
 /* ================= app shell: menu, modes, teams, setup, preview ================= */
 #ovApp{position:fixed;inset:0;z-index:60;display:none;
   background-color:#040a16;
@@ -1298,7 +1342,33 @@ body.so-mode #buttons,body.so-mode #stick,body.so-mode #stickzone,body.so-mode #
 .tr-empty{font-size:10.5px;color:#9dbde6;line-height:1.5;padding:10px 2px}
 
 /* ---- team management ---- */
-.tm-wrap{display:grid;grid-template-columns:130px 1fr 1fr;gap:10px;align-items:start;overflow:hidden;padding-bottom:4px}
+.tm-wrap{display:grid;grid-template-columns:104px 1fr 104px;gap:8px;align-items:stretch;overflow:hidden;padding-bottom:4px;
+  flex:1;min-height:0}
+/* the pitch: shirts where the formation puts them, never a plain circle */
+.tm-mid{display:flex;flex-direction:column;min-height:0}
+.tm-mid .cp-lbl b{color:#00D9FF;font-weight:900;letter-spacing:1px}
+.tm-pitch{position:relative;height:calc(100vh - 126px);max-height:300px;min-height:120px;border-radius:10px;overflow:hidden;
+  background:linear-gradient(180deg,#0f4425,#0a2d18 55%,#0c3a20);
+  border:1px solid rgba(0,217,255,.28);box-shadow:inset 0 0 24px rgba(0,0,0,.45)}
+.tm-pitch:before{content:"";position:absolute;inset:0;
+  background:repeating-linear-gradient(180deg,rgba(255,255,255,.045) 0 8%,transparent 8% 16%)}
+.tm-pitch .tp-line{position:absolute;border:1px solid rgba(255,255,255,.16)}
+.tm-pitch .tp-box{position:absolute;left:50%;transform:translateX(-50%);border:1px solid rgba(255,255,255,.16)}
+.tm-pitch .tp-half{position:absolute;left:0;right:0;top:50%;border-top:1px solid rgba(255,255,255,.16)}
+.tm-pitch .tp-circle{position:absolute;left:50%;top:50%;width:22%;aspect-ratio:1;transform:translate(-50%,-50%);
+  border:1px solid rgba(255,255,255,.16);border-radius:50%}
+.tm-shirt{position:absolute;transform:translate(-50%,-50%);display:flex;flex-direction:column;align-items:center;
+  gap:0;width:44px;pointer-events:auto;cursor:pointer;transition:left .45s cubic-bezier(.3,1.2,.4,1),top .45s cubic-bezier(.3,1.2,.4,1)}
+.tm-shirt .sh-ovr{font:900 8px system-ui,sans-serif;color:#fff;background:rgba(4,14,28,.82);border:1px solid rgba(0,217,255,.5);
+  border-radius:4px;padding:0 3px;line-height:1.2;margin-bottom:0}
+.tm-shirt svg{display:block;filter:drop-shadow(0 2px 4px rgba(0,0,0,.55))}
+.tm-shirt .sh-num{position:absolute;top:11px;left:0;right:0;text-align:center;font:900 8px system-ui,sans-serif;color:#fff;
+  text-shadow:0 1px 2px rgba(0,0,0,.6)}
+.tm-shirt .sh-name{font:800 6.8px system-ui,sans-serif;color:#F4F8FF;letter-spacing:.1px;white-space:nowrap;
+  text-shadow:0 1px 3px rgba(0,0,0,.85);margin-top:1px}
+.tm-shirt .sh-role{font:800 6px system-ui,sans-serif;letter-spacing:.4px;color:#9fe4ff;text-shadow:0 1px 2px rgba(0,0,0,.8)}
+.tm-shirt.cap .sh-name{color:#ffd45e}
+.tm-xi{display:none}   /* the pitch is the squad now: the list underneath is the old view */
 .tm-col{min-width:0}
 .tm-chips{display:flex;flex-wrap:wrap;gap:5px}
 .tm-list{display:flex;flex-direction:column;gap:2px}
@@ -1509,9 +1579,10 @@ body.so-mode #buttons,body.so-mode #stick,body.so-mode #stickzone,body.so-mode #
           <div class="cp-lbl" style="margin-top:8px">CAPTAIN</div>
           <div class="tm-hint" id="tmCapNote">Tap the C on a starter to hand him the armband.</div>
         </div>
-        <div class="tm-col">
-          <div class="cp-lbl">STARTING XI</div>
-          <div class="tm-list" id="tmXI"></div>
+        <div class="tm-col tm-mid">
+          <div class="cp-lbl">STARTING XI <b id="tmFormName">4-4-2</b></div>
+          <div class="tm-pitch" id="tmPitch"></div>
+          <div class="tm-list tm-xi" id="tmXI"></div>
         </div>
         <div class="tm-col">
           <div class="cp-lbl">BENCH</div>
@@ -1552,6 +1623,6 @@ body.so-mode #buttons,body.so-mode #stick,body.so-mode #stickzone,body.so-mode #
     </main>
 </div>
 
-<script type="module" src="./game.js?v=80"></script>
+<script type="module" src="./game.js?v=92"></script>
 </body>
 </html>
