@@ -1961,6 +1961,9 @@ function thinkAI(p, dt) {
   if (p.role === 'GK') {
     /* committed to a dive: leave his velocity alone so the dive actually carries him */
     if (p.dive > 0) return;
+    /* in the keeper drill the pad is the only thing that moves him: his own AI was
+       shadowing the ball's line, so standing still saved almost everything */
+    if (p === controlled && match.training) return;
     const ownX = -side(p.team) * (HL - 1.4);    // HIS goal, not the other one
     const bd = Math.abs(ball.pos.x - ownX);
     /* he stands on the line between the ball and the middle of his goal, and the closer
@@ -4913,6 +4916,20 @@ function updateCamera(dt) {
     const spotX = gx - dir * 11;
     camera.position.set(spotX - dir * 6.4, 2.8, 3.6);
     camera.lookAt(gx + dir * 1.0, -3.2, -0.3);
+    return;
+  }
+  if (match.training && TRAIN.kind === 'keeper' && TRAIN.keeper) {
+    /* behind the keeper looking up the pitch: your own goal line in front of you and
+       the shooter in the distance, so the drill reads like a real keeper's view */
+    const gk = TRAIN.keeper;
+    const gx = -side(gk.team) * HL;
+    const out = Math.sign(gk.pos.x - gx) || 1;        // the way he faces, off his line
+    const camT = _camT.set(gk.pos.x - out * 2.6, 3.5, gk.pos.z * 0.35);
+    const lookT = _camL.set(gk.pos.x + out * 20, 0.4, gk.pos.z * 0.2);
+    const kk = 1 - Math.pow(0.0016, dt);
+    camPos.lerp(camT, kk); camLook.lerp(lookT, kk);
+    camera.position.copy(camPos);
+    camera.lookAt(camLook);
     return;
   }
   if (match.saveCam > 0 && match.saveGk) {
