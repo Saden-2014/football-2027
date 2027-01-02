@@ -304,8 +304,22 @@ function drawCrowd(phase) {
   const x = crowdCanvas.getContext('2d');
   x.fillStyle = '#152238'; x.fillRect(0, 0, 512, 256);
   for (const p2 of crowdPatches) { x.fillStyle = p2.c; x.fillRect(p2.x, p2.y, p2.w, p2.h); }
-  x.fillStyle = 'rgba(6,14,28,.45)';
-  for (let y = 0; y < 256; y += 9) x.fillRect(0, y, 512, 3);
+  /* the terraces: every row is a lit tread with a dark riser under it, and the
+     rows darken as they climb, so the stand reads as steps instead of a stripe */
+  for (let y = 0; y < 256; y += 9) {
+    const k = y / 256;
+    x.fillStyle = 'rgba(214,232,255,' + (0.055 - k * 0.030).toFixed(3) + ')';
+    x.fillRect(0, y, 512, 2);
+    x.fillStyle = 'rgba(3,9,20,' + (0.28 + k * 0.20).toFixed(3) + ')';
+    x.fillRect(0, y + 5, 512, 4);
+  }
+  /* a little light across the stand, strongest near the floodlights */
+  const lg = x.createLinearGradient(0, 0, 512, 0);
+  lg.addColorStop(0, 'rgba(120,170,255,.10)');
+  lg.addColorStop(0.35, 'rgba(255,240,210,.05)');
+  lg.addColorStop(0.7, 'rgba(120,170,255,.08)');
+  lg.addColorStop(1, 'rgba(0,0,0,.10)');
+  x.fillStyle = lg; x.fillRect(0, 0, 512, 256);
   for (let i = 0; i < crowdDots.length; i++) {
     const d = crowdDots[i];
     const dx = Math.sin(phase * 1.7 + d.ph) * d.amp;
@@ -1915,6 +1929,14 @@ function thinkAI(p, dt) {
     return;
   }
 
+  /* a ball arriving at head height from a cross or a lofted pass: whoever gets
+     to it first heads it. The man it was aimed at used to be excluded here, so a
+     cross could never be headed by the player it was aimed at. */
+  if (!ball.owner && !p.air && !p.strike && ball.pos.y > 1.05 && ball.pos.y < 2.45) {
+    const ad = Math.hypot(ball.pos.x - p.pos.x, ball.pos.z - p.pos.z);
+    if (ad < 1.6 && Math.random() < dt * 9) { if (airStrike(p, 0.9)) return; }
+  }
+
   /* a lofted ball is on its way to him: run onto the landing spot and take it
      down, instead of watching it land */
   /* the kick-off taker, AI or not, stands still until the ball is played */
@@ -1956,11 +1978,6 @@ function thinkAI(p, dt) {
     return;
   }
 
-  /* a ball in the air around head height: go and attack it */
-  if (!ball.owner && !p.air && !p.strike && p.receiveT <= 0 && ball.pos.y > 1.15 && ball.pos.y < 2.35) {
-    const ad = Math.hypot(ball.pos.x - p.pos.x, ball.pos.z - p.pos.z);
-    if (ad < 1.45 && Math.random() < dt * 5) { if (airStrike(p, 0.9)) return; }
-  }
 
   /* ONE ACTION AT A TIME. The decision layer has already chosen between tackle,
      intercept, block, clear and holding shape; only the chosen one runs here. */
@@ -2612,6 +2629,7 @@ function tryPossession(dt) {
       match.lastTouchTeam = best.team;
       match.saveCam = Math.max(match.saveCam, SAVE_CAM); match.saveGk = best;
       showBanner('SAVED!', best.name.toUpperCase());
+      say('save');
       sfx.bounce(); sfx.ooh(0.18); match.crowdSurge = 0.6;
       return;
     }
@@ -2629,7 +2647,9 @@ function tryPossession(dt) {
     if (best.role === 'GK') best.holdTimer = 0;
     if (saved) {
       match.saveCam = Math.max(match.saveCam, SAVE_CAM); match.saveGk = best;
-      showBanner('SAVED!', best.name.toUpperCase()); sfx.bounce(); sfx.ooh(0.16); match.crowdSurge = 0.5;
+      showBanner('SAVED!', best.name.toUpperCase());
+      say('save');
+      sfx.bounce(); sfx.ooh(0.16); match.crowdSurge = 0.5;
     }
   }
 }
@@ -2642,6 +2662,67 @@ function checkGoal() {
   if (ball.pos.x > HL + 0.25 && Math.abs(ball.pos.z) < GOAL_W / 2 && ball.pos.y < GOAL_H) return sideSwap;
   if (ball.pos.x < -HL - 0.25 && Math.abs(ball.pos.z) < GOAL_W / 2 && ball.pos.y < GOAL_H) return -sideSwap;
   return 0;
+}
+
+/* ---------------------------------------------------------
+   COMMENTARY
+   The lines are recorded separately and dropped into assets/commentary/ with
+   the file names listed in COMM. Nothing here makes up audio: if a clip is
+   missing the game stays silent and carries on. One voice at a time, a few
+   seconds of quiet between lines, and a goal always cuts in.
+   --------------------------------------------------------- */
+const COMM_DIR = 'assets/commentary/';
+const COMM = {
+  goal:     ['goal_1', 'goal_2', 'goal_3', 'goal_4'],
+  save:     ['save_1', 'save_2', 'save_3'],
+  miss:     ['miss_1', 'miss_2', 'miss_3'],
+  tackle:   ['tackle_1', 'tackle_2', 'tackle_3'],
+  corner:   ['corner_1', 'corner_2'],
+  freekick: ['fk_1', 'fk_2'],
+  kickoff:  ['kickoff_1', 'kickoff_2'],
+  half:     ['half_1'],
+  full:     ['full_1', 'full_2'],
+  filler:   ['filler_1', 'filler_2', 'filler_3', 'filler_4']
+};
+const comm = { on: true, clips: {}, until: 0, lastKind: null, quietFor: 0, playing: null, spoken: 0 };
+
+function commClip(key) {
+  let a = comm.clips[key];
+  if (a === undefined) {
+    try {
+      a = new Audio(COMM_DIR + key + '.mp3');
+      a.preload = 'auto';
+      a.addEventListener('error', () => { comm.clips[key] = null; });
+      a.addEventListener('ended', () => { if (comm.playing === a) comm.playing = null; });
+    } catch (e) { a = null; }
+    comm.clips[key] = a;
+  }
+  return a || null;
+}
+
+/* kind: goal | save | miss | tackle | corner | freekick | kickoff | half | full | filler
+   urgent: cuts in over whatever is talking (used for a goal) */
+function say(kind, urgent) {
+  if (!comm.on) return false;
+  const now = performance.now() / 1000;
+  if (!urgent && now < comm.until) return false;
+  const bank = COMM[kind];
+  if (!bank || !bank.length) return false;
+  const key = bank[(Math.random() * bank.length) | 0];
+  const a = commClip(key);
+  if (!a) { comm.until = now + 2.0; return false; }   // no file for it: silence
+  try {
+    if (urgent && comm.playing && comm.playing !== a) { comm.playing.pause(); comm.playing.currentTime = 0; }
+    a.currentTime = 0;
+    const pr = a.play();
+    if (pr && pr.catch) pr.catch(() => {});
+    comm.playing = a;
+    comm.until = now + 3.2;            // never talks over itself
+    comm.lastKind = kind;
+    comm.quietFor = 0;
+    comm.spoken++;
+    return true;
+  } catch (e) { return false; }
 }
 
 function scoreGoal(team) {
@@ -2659,6 +2740,9 @@ function scoreGoal(team) {
       }
     }
   }
+  /* the net takes the impact: the harder the ball, the bigger the swing */
+  const hitSpeed = Math.hypot(ball.vel.x, ball.vel.z);
+  netHit = { t: 0.9, dur: 0.9, amp: THREE.MathUtils.clamp(0.10 + hitSpeed * 0.018, 0.12, 0.44) };
   match.goalCam = 2.1;
   cameraShake(0.34, 0.35);
   match.goalScorer = scorer;
@@ -2670,6 +2754,7 @@ function scoreGoal(team) {
   match.restartTimer = 3.2;
   match.celebrating = true;
   match.kickoffTeam = team === 1 ? -1 : 1;
+  say('goal', true);
   /* the clip of what just happened: kept for the replay and the highlights reel */
   const clip = goalClip();
   if (clip) {
@@ -2688,6 +2773,8 @@ function scoreGoal(team) {
    restarts: throw-ins, corners, goal kicks
    --------------------------------------------------------- */
 let restart = null;   // { type, team, x, z, t }
+/* the net swings when the ball hits it and settles: decoration only, no physics */
+let netHit = { t: 0, dur: 0.9, amp: 0 };
 
 function teamName(t) { return t === 1 ? teamHomeSel.name : teamAwaySel.name; }
 
@@ -2750,6 +2837,7 @@ function beginRestart(type, team, x, z) {
   pendingOffside = null;
   if (type !== 'goalkick') match.gkRestart = false;
   if (type === 'corner' || type === 'goalkick') { setPieceShape(type, team, x, z); match.setPiece = true; }
+  if (type === 'corner') say('corner');
   restart = { type, team, x, z, t: type === 'throw' ? 1.0 : 1.35 };
   ball.owner = null;
   ball.vel.set(0, 0, 0);
@@ -2965,6 +3053,8 @@ function outOfPlay() {
     const z = Math.sign(ball.pos.z || 1) * (HW - 0.4);
     beginRestart('corner', attTeam, endSign * (HL - 0.4), z);
   } else {
+    /* the attacking side put it out over the goal line: a shot that went close */
+    if (Math.hypot(ball.vel.x, ball.vel.z) > 12) say('miss');
     beginRestart('goalkick', defTeam, endSign * (HL - 5.5), 0);
   }
 }
@@ -3265,6 +3355,8 @@ const elBannerMain = document.getElementById('bannermain');
 const elBannerSub = document.getElementById('bannersub');
 const elHint = document.getElementById('hint');
 const elStam = document.getElementById('stamfill');
+const elStampct = document.getElementById('stampct');
+let stamLow = false;
 const elFps = document.getElementById('fps');
 const miniCv = document.getElementById('minicv');
 const miniCtx = miniCv.getContext('2d');
@@ -3817,8 +3909,14 @@ function hardTackle() {
         awardPenalty(target.team, ownGoalX);
       } else {
         if (p.team === 1) match.stats.foulsH++; else match.stats.foulsA++;
-      freeKick = { t: 1.2, team: target.team };
+      /* the free kick: pick the taker now so he can walk to the ball while
+         everybody else holds still */
+      const fkTaker = players
+        .filter(q => q.team === target.team && q.role !== 'GK' && q.down <= 0 && !q.off)
+        .sort((a, b) => a.pos.distanceTo(ball.pos) - b.pos.distanceTo(ball.pos))[0];
+      freeKick = { t: 1.2, team: target.team, taker: fkTaker || null };
         showHint('FOUL — free kick ' + teamName(target.team), 1400);
+        say('freekick');
         sfx.whistle();
         placeWall(target.team, ball.pos);
       }
@@ -3984,6 +4082,7 @@ function resolveChallenge(p) {
     if (out === 'win' && c.ballGap <= 1.9) {
       giveBall(p);
       carrier.down = kind === 'slide' ? 1.1 : 0.95;
+      say('tackle');
       carrier.vel.set(0, 0, 0);
       carrier.kickCd = 0.7;
       showHint(kind === 'slide' ? 'Hard tackle won' : 'Tackle won', 800);
@@ -4503,6 +4602,7 @@ function updateMatch(dt) {
         match.started = true;
         sfx.whistle();
         showBanner('KICK OFF');
+        say('kickoff');
         /* the kick off is played, not run: the taker squares it to a team mate.
            The user gets a moment to play it himself before it is taken off him. */
         const taker = ball.owner;
@@ -4526,10 +4626,13 @@ function updateMatch(dt) {
       }
     }
     if (!match.training) match.clock += dt;
+    comm.quietFor += dt;
+    if (comm.quietFor > 26) { comm.quietFor = 0; say('filler'); }
     if (match.half === 1 && match.clock >= HALF_SECONDS) {
       match.clock = HALF_SECONDS;
       match.phase = 'halftime';
       fillMatchCard('half', 'HALF TIME', mmss(HALF_SECONDS));
+      say('half', true);
       const hs = document.getElementById('halfStats');
       if (hs) hs.innerHTML = statsHtml();
       document.getElementById('ovHalf').classList.add('show');
@@ -4560,6 +4663,9 @@ function updateMatch(dt) {
     updateKeepers(dt);
     updateReferee(dt);
     const waiting = (match.phase === 'kickoff' && !match.started) || match.celebrating;
+    /* the free kick stops play: nobody runs while the ball is being placed, except
+       the taker walking to it */
+    const fkHold = !!freeKick && freeKick.t > 0.25;
     for (const p of players) {
       if (p.kickCd > 0) p.kickCd -= dt;
       if (p.strike) {
@@ -4584,6 +4690,9 @@ function updateMatch(dt) {
         // except the team running to the scorer to celebrate
         if (p.celebrateT > 0) thinkAI(p, dt);
         else p.vel.multiplyScalar(Math.max(0, 1 - dt * 9));
+      } else if (fkHold) {
+        if (freeKick.taker && p === freeKick.taker) steerTo(p, ball.pos.x, ball.pos.z, 0.85, dt);
+        else p.vel.multiplyScalar(Math.max(0, 1 - dt * 8));
       } else if (p !== controlled) {
         thinkAI(p, dt);
       } else if (ball.owner !== p) {
@@ -4597,14 +4706,21 @@ function updateMatch(dt) {
     if (freeKick) {
       freeKick.t -= dt;
       if (freeKick.t <= 0) {
-        const taker = players
-          .filter(q => q.team === freeKick.team && q.role !== 'GK' && q.down <= 0)
-          .sort((a, b) => a.pos.distanceTo(ball.pos) - b.pos.distanceTo(ball.pos))[0];
+        const taker = (freeKick.taker && !freeKick.taker.off && freeKick.taker.down <= 0) ? freeKick.taker
+          : players.filter(q => q.team === freeKick.team && q.role !== 'GK' && q.down <= 0)
+              .sort((a, b) => a.pos.distanceTo(ball.pos) - b.pos.distanceTo(ball.pos))[0];
         if (taker) {
           giveBall(taker);
           match.lastTouchTeam = taker.team;
           showHint('Free kick ' + teamName(taker.team), 1000);
           if (taker === controlled) armSwipeKick('free', taker, 'SWIPE UP TO SHOOT');
+          else {
+            /* he actually takes it: a shot if the goal is in range, otherwise the
+               short ball, before play carries on */
+            const gx = side(taker.team) * HL;
+            const toGoal = Math.hypot(gx - taker.pos.x, taker.pos.z);
+            if (toGoal < 30) shoot(taker); else pass(taker, false, 1);
+          }
         }
         ball.cooldown = 0.3;
         freeKick = null;
@@ -4917,6 +5033,30 @@ function replayBadge(on, label, cap) {
   }
 }
 
+/* SKIP: jump straight from the celebration or the replay to the kick off. Every
+   camera and phase timer it could leave behind is cleared here. */
+function skipGoalSequence() {
+  if (replay) endReplay();
+  match.replayDelay = 0; match.replayClip = null;
+  match.celebrating = false;
+  match.goalCam = 0; match.goalFlash = 0; match.saveCam = 0; match.powerZoom = 0; match.shotCam = 0;
+  for (const q of players) { q.celebT = 0; q.celebrateT = 0; q.celebTarget = null; }
+  camBlendT = 0.9;                     // the camera blends back rather than snapping
+  match.phase = 'kickoff';
+  match.restartTimer = 0.35;
+  ball.owner = null; ball.vel.set(0, 0, 0); ball.pos.set(0, BALL_R, 0);
+  resetPositions(match.kickoffTeam);
+  skipShown = null; setSkipBtn(false);
+  showHint('Skipped', 600);
+}
+
+let skipShown = null;
+function setSkipBtn(on) {
+  const el = document.getElementById('skipBtn');
+  if (!el) return;
+  if (on) el.classList.add('show'); else el.classList.remove('show');
+}
+
 function startReplay(frames, label, cap, onDone) {
   if (!frames || frames.length < 8) { if (onDone) onDone(); return; }
   replay = { frames: frames, i: 0, acc: 0, hold: 0, done: onDone || null, idle: false };
@@ -5006,16 +5146,31 @@ function updateHud(dt) {
   }
   ringMesh.position.set(controlled.pos.x, 0.045, controlled.pos.z);
   ringMesh.material.opacity = 0.55 + 0.35 * Math.abs(Math.sin(performance.now() * 0.004));
-  elStam.style.width = Math.round(controlled.stamina * 100) + '%';
+  const stamPct = Math.round(controlled.stamina * 100);
+  elStam.style.width = stamPct + '%';
   elStam.style.background = controlled.stamina < 0.28
     ? 'linear-gradient(90deg,#ff6a5e,#ffb347)'
     : 'linear-gradient(90deg,#28d17c,#a6f04f)';
+  /* the same bar, now readable: a number, and it pulses when he is nearly empty */
+  if (elStampct) elStampct.textContent = stamPct + '%';
+  const lowStam = controlled.stamina < 0.25;
+  if (lowStam !== stamLow) {
+    stamLow = lowStam;
+    const bar = document.getElementById('stam'), top = document.getElementById('stamtop');
+    if (bar) bar.classList.toggle('low', lowStam);
+    if (top) top.classList.toggle('low', lowStam);
+  }
   if (hintTimer > 0) { hintTimer -= dt; if (hintTimer <= 0) elHint.classList.remove('show'); }
   if (bannerTimer > 0) { bannerTimer -= dt; if (bannerTimer <= 0) elBanner.classList.remove('show'); }
-  if (match.goalFlash > 0) {
-    match.goalFlash = Math.max(0, match.goalFlash - dt);
-    const push = Math.sin((1 - match.goalFlash / 0.9) * Math.PI) * 0.42;
-    for (const n of goalNets) n.net.position.x = push;
+  const skipOn = !!(replay || match.replayDelay > 0 || match.celebrating);
+  if (skipOn !== skipShown) { skipShown = skipOn; setSkipBtn(skipOn); }
+  if (match.goalFlash > 0) match.goalFlash = Math.max(0, match.goalFlash - dt);
+  if (netHit.t > 0) {
+    netHit.t = Math.max(0, netHit.t - dt);
+    const k = 1 - netHit.t / netHit.dur;
+    /* three quick swings that die away, pushed into the goal the ball went in */
+    const swing = Math.sin(k * Math.PI * 6) * Math.exp(-k * 4.5);
+    for (const n of goalNets) n.net.position.x = netHit.amp * swing;
   }
   ledTex.offset.x = (ledTex.offset.x - dt * 0.045) % 1;
   crowdTimer += dt;
@@ -5217,6 +5372,7 @@ function animate(now) {
   if (!match.paused) updateMatch(sdt);
   updateCamera(sdt);
   updateHud(dt);
+  updateAdStrip();
   const t1 = performance.now();
   renderer.render(scene, camera);
   const t2 = performance.now();
@@ -5430,6 +5586,25 @@ window.__uiReady = true;
 window.addEventListener('keydown', () => document.body.classList.add('kb'), { once: true });
 window.addEventListener('touchstart', () => document.body.classList.remove('kb'), { passive: true });
 
+/* the ad strip: only on the menus and on the pause screen, so it can never eat a
+   tap during play */
+let adShown = null;
+function updateAdStrip() {
+  const el = document.getElementById('adstrip');
+  if (!el) return;
+  const pauseOpen = ovPause && ovPause.classList.contains('show');
+  const on = pauseOpen || app.screen !== 'match';
+  if (on !== adShown) { adShown = on; el.classList.toggle('on', on); }
+}
+
+/* the skip button: one tap and the goal sequence is over */
+(() => {
+  const el = document.getElementById('skipBtn');
+  if (!el) return;
+  const go = (e) => { e.preventDefault(); e.stopPropagation(); skipGoalSequence(); };
+  el.addEventListener('pointerdown', go);
+})();
+
 /* expose a tiny debug handle for automated checks */
 window.__fb = {
   match, ball, players, SETTINGS, camera, scene, goalNets, ROLL_DECEL, app, DIFFICULTY, sfx,
@@ -5453,7 +5628,9 @@ window.__fb = {
   startShootout, startExtraTime, doFullTime, get etHalf() { return ET_HALF(); }, get halfSeconds() { return HALF_SECONDS; },
   get APP() { return APP; },
   get slots() { return SLOTS; }, newSlot, switchSlot, exportSlot, importSlotFile, renderSaves,
-  get info() { return renderer.info.render; }
+  get info() { return renderer.info.render; },
+  skipGoalSequence, get netHit() { return netHit; },
+  say, comm, COMM
 };
 
 /* =========================================================
@@ -7022,6 +7199,7 @@ function startEtBreak() {
 }
 
 function doFullTime() {
+  say('full', true);
   match.phase = 'fulltime';
   const label = match.soWinner ? 'PENALTIES' : (match.et ? 'AFTER EXTRA TIME' : 'FULL TIME');
   fillMatchCard('full', label, clockText());

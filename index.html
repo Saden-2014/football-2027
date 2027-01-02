@@ -61,8 +61,16 @@
   #pnum{width:30px;height:30px;border-radius:50%;background:linear-gradient(160deg,#2f7dff,#0b3fa8);
     display:grid;place-items:center;font-weight:900;font-size:13px;box-shadow:0 0 14px rgba(47,125,255,.5)}
   #pname{font-weight:800;font-size:13px;line-height:1.15}
-  #stam{height:5px;border-radius:3px;background:rgba(255,255,255,.16);margin-top:5px;overflow:hidden;width:104px}
-  #stamfill{height:100%;width:100%;background:linear-gradient(90deg,#28d17c,#a6f04f);transition:width .2s}
+  /* the energy bar: labelled, readable, and it pulses when he is running out */
+  #stamtop{display:flex;justify-content:space-between;align-items:baseline;width:104px;margin-top:5px;
+    font:800 8.5px/1 system-ui,-apple-system,sans-serif;letter-spacing:1.3px;color:#9fc0e8}
+  #stampct{color:#e6f3ff;font-size:9.5px;letter-spacing:.5px}
+  #stam{height:7px;border-radius:4px;background:rgba(255,255,255,.16);margin-top:3px;overflow:hidden;width:104px}
+  #stamfill{height:100%;width:100%;background:linear-gradient(90deg,#28d17c,#a6f04f);transition:width .12s linear}
+  #stam.low{animation:stampulse .85s ease-in-out infinite}
+  #stam.low #stamfill{background:linear-gradient(90deg,#ff5b4d,#ffb347)}
+  #stamtop.low #stampct{color:#ffb9a8}
+  @keyframes stampulse{0%,100%{box-shadow:0 0 0 rgba(255,90,70,0)}50%{box-shadow:0 0 10px rgba(255,90,70,.65)}}
 
   /* minimap bottom-centre */
   #mini{position:absolute;bottom:calc(78px + env(safe-area-inset-bottom));left:calc(8px + env(safe-area-inset-left));
@@ -288,6 +296,27 @@
   #bannersub{display:block;font-style:normal;font-size:min(4.6vw,4.6vh,20px);letter-spacing:min(5px,0.9vh);margin-top:8px;color:#bfd8ff;
     text-shadow:0 0 20px rgba(60,140,255,.8),0 3px 12px rgba(0,0,0,.7)}
   #banner.show{opacity:1;transform:translate(-50%,-50%) scale(1)}
+  /* skip the goal celebration or the replay and go straight to the kick off */
+  #skipBtn{position:absolute;left:50%;bottom:calc(10px + env(safe-area-inset-bottom));transform:translateX(-50%) translateY(6px);
+    display:none;align-items:center;gap:7px;padding:8px 16px;border-radius:999px;cursor:pointer;
+    font:900 13px/1 system-ui,-apple-system,sans-serif;letter-spacing:1.6px;color:#fff;
+    background:rgba(8,16,34,.82);border:1px solid rgba(140,190,255,.55);
+    box-shadow:0 6px 20px rgba(0,0,0,.45);z-index:24;opacity:0;transition:opacity .18s,transform .18s}
+  #skipBtn.show{display:flex;opacity:1;transform:translateX(-50%) translateY(0)}
+  #skipBtn:active{background:rgba(30,70,140,.92)}
+  /* the strip: menus and the pause screen only, never over live play */
+  #adstrip{position:fixed;left:0;right:0;bottom:0;height:24px;display:none;overflow:hidden;
+    background:linear-gradient(180deg,rgba(6,14,30,.55),rgba(4,10,22,.88));
+    border-top:1px solid rgba(120,180,255,.22);z-index:19;pointer-events:none}
+  #adstrip.on{display:block}
+  #adtrack{display:flex;align-items:center;gap:34px;height:24px;white-space:nowrap;
+    width:max-content;animation:adscroll 30s linear infinite;will-change:transform}
+  #adstrip a{pointer-events:auto;color:#cfe3ff;text-decoration:none;font:600 11.5px/1 system-ui,-apple-system,sans-serif;
+    letter-spacing:.5px;opacity:.92}
+  #adstrip a:active{color:#fff;opacity:1}
+  #adstrip b{color:#8fb6ea;font-weight:800}
+  #adstrip .dot{color:#3f6ea8;font-size:9px}
+  @keyframes adscroll{from{transform:translateX(0)}to{transform:translateX(-50%)}}
   #replay{position:absolute;top:calc(60px + env(safe-area-inset-top));left:50%;transform:translate(-50%,-8px);opacity:0;
     display:flex;align-items:center;gap:7px;padding:5px 12px;border-radius:9px;pointer-events:none;
     background:rgba(8,16,32,.84);border:1px solid rgba(255,90,80,.5);font-size:11px;font-weight:800;
@@ -375,7 +404,9 @@
     #pcard{min-width:104px;padding:5px 7px;gap:6px}
     #pnum{width:22px;height:22px;font-size:11px}
     #pname{font-size:11px}
-    #stam{width:62px;height:3px}
+    #stam{width:66px;height:5px}
+    #stamtop{width:66px;font-size:7.5px;letter-spacing:1px}
+    #stampct{font-size:8.5px}
     #ocard{font-size:10px;padding:4px 6px}
     #omark{width:16px;height:16px;font-size:7px}
     /* minimap moves to the top-left on a phone so it never sits under the controls */
@@ -555,12 +586,14 @@
   <div id="replay"><i></i><span id="replaylabel">REPLAY</span></div>
   <div id="replaycap"></div>
   <div id="banner"><span id="bannermain"></span><em id="bannersub"></em></div>
+  <div id="skipBtn">SKIP <span style="opacity:.6">&#9654;&#9654;</span></div>
   <div id="card"><i></i><span id="cardtext"></span></div>
 
   <div id="pcard" class="panel">
     <div id="pnum">10</div>
     <div>
       <div id="pname">Saden</div>
+      <div id="stamtop"><span>ENERGY</span><span id="stampct">100%</span></div>
       <div id="stam"><div id="stamfill"></div></div>
     </div>
   </div>
@@ -1230,5 +1263,6 @@ body.so-mode #buttons,body.so-mode #stick,body.so-mode #stickzone,body.so-mode #
 </div>
 
 <script type="module" src="./game.js"></script>
+<div id="adstrip"><div id="adtrack"><a href="https://youtube.com/@DAHDOHY" target="_blank" rel="noopener"><b>قناة دحدوحي</b> &nbsp;YouTube</a> &nbsp;<span class="dot">&#9679;</span>&nbsp; <a href="https://saden-2014.github.io/prep-2027/" target="_blank" rel="noopener"><b>Prep 2027</b> &nbsp;موقع المذاكرة</a> &nbsp;<span class="dot">&#9679;</span>&nbsp; <a href="https://saden-2014.github.io/football-2027/" target="_blank" rel="noopener"><b>اللعبة دي</b> &nbsp;FOOTBALL 2027</a> &nbsp;<span class="dot">&#9679;</span>&nbsp; <a href="https://youtube.com/@DAHDOHY" target="_blank" rel="noopener"><b>قناة دحدوحي</b> &nbsp;YouTube</a> &nbsp;<span class="dot">&#9679;</span>&nbsp; <a href="https://saden-2014.github.io/prep-2027/" target="_blank" rel="noopener"><b>Prep 2027</b> &nbsp;موقع المذاكرة</a> &nbsp;<span class="dot">&#9679;</span>&nbsp; <a href="https://saden-2014.github.io/football-2027/" target="_blank" rel="noopener"><b>اللعبة دي</b> &nbsp;FOOTBALL 2027</a></div></div>
 </body>
 </html>
