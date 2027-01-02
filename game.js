@@ -7002,12 +7002,14 @@ function playerProfile(name, slotIdx, role) {
   const base = role === 'ATT' ? 7.6 : role === 'MID' ? 7.2 : 6.9; // the engine's base speed by role
   const clampA = (v) => Math.round(THREE.MathUtils.clamp(v, 42, 96));
   const gk = role === 'GK';
-  const pace = clampA(62 + (base - 6.9) * 40 + j(0) * 12);
-  const sho = clampA((role === 'ATT' ? 78 : role === 'MID' ? 62 : gk ? 30 : 36) + j(1) * 16);
-  const pas = clampA((role === 'MID' ? 80 : role === 'ATT' ? 66 : gk ? 62 : 56) + j(2) * 14);
-  const dri = clampA((role === 'ATT' ? 80 : role === 'MID' ? 74 : gk ? 44 : 50) + j(3) * 14);
-  const def = clampA((role === 'DEF' || gk ? 84 : role === 'MID' ? 60 : 28) + j(4) * 16);
-  const phy = clampA((role === 'DEF' || gk ? 80 : role === 'MID' ? 66 : 62) + j(5) * 14);
+  /* every position can reach the top of the scale: a defender's rating used to be
+     dragged down by a striker's shooting number, so no defender could ever be gold */
+  const pace = clampA(66 + (base - 6.9) * 40 + j(0) * 12);
+  const sho = clampA((role === 'ATT' ? 78 : role === 'MID' ? 66 : gk ? 32 : 52) + j(1) * 16);
+  const pas = clampA((role === 'MID' ? 84 : role === 'ATT' ? 66 : gk ? 64 : 64) + j(2) * 14);
+  const dri = clampA((role === 'ATT' ? 80 : role === 'MID' ? 76 : gk ? 46 : 64) + j(3) * 14);
+  const def = clampA((role === 'DEF' || gk ? 84 : role === 'MID' ? 66 : 30) + j(4) * 16);
+  const phy = clampA((role === 'DEF' || gk ? 80 : role === 'MID' ? 68 : 64) + j(5) * 14);
   const w = role === 'ATT' ? { pace: 1.3, sho: 1.5, pas: 0.9, dri: 1.2, def: 0.2, phy: 0.6 }
           : role === 'MID' ? { pace: 1.0, sho: 0.9, pas: 1.4, dri: 1.1, def: 1.0, phy: 0.9 }
           : gk ? { pace: 0.5, sho: 0.2, pas: 0.6, dri: 0.4, def: 1.6, phy: 1.3 }
@@ -7024,11 +7026,29 @@ function drawPortrait(cv, name, num, prof, role) {
   const bg = g.createLinearGradient(0, 0, 0, H);
   bg.addColorStop(0, '#12305f'); bg.addColorStop(1, '#071226');
   g.fillStyle = bg; g.fillRect(0, 0, W, H);
-  /* shirt and shoulders */
+  /* shoulders and chest: a footballer's V, wide at the shoulders and narrowing to the
+     waist, with a collar and sleeve seams so it reads as a kit and not a blob */
+  const shY = H * 0.70;
   g.fillStyle = shirt;
-  g.beginPath(); g.ellipse(W / 2, H + 12, W * 0.52, H * 0.30, 0, Math.PI, 0); g.fill();
-  g.fillStyle = 'rgba(255,255,255,.14)';
-  g.beginPath(); g.ellipse(W / 2, H + 14, W * 0.52, H * 0.30, 0, Math.PI, Math.PI * 1.5); g.fill();
+  g.beginPath();
+  g.moveTo(W * 0.03, H);
+  g.quadraticCurveTo(W * 0.06, shY + H * 0.03, W * 0.31, shY);
+  g.lineTo(W * 0.69, shY);
+  g.quadraticCurveTo(W * 0.94, shY + H * 0.03, W * 0.97, H);
+  g.closePath(); g.fill();
+  /* chest highlight down the middle and a shadow under each arm */
+  const cg = g.createLinearGradient(W * 0.5, shY, W * 0.5, H);
+  cg.addColorStop(0, 'rgba(255,255,255,.16)'); cg.addColorStop(1, 'rgba(0,0,0,.18)');
+  g.fillStyle = cg;
+  g.beginPath();
+  g.moveTo(W * 0.3, H); g.quadraticCurveTo(W * 0.34, shY + H * 0.05, W * 0.5, shY + H * 0.02);
+  g.quadraticCurveTo(W * 0.66, shY + H * 0.05, W * 0.7, H);
+  g.closePath(); g.fill();
+  /* collar */
+  g.fillStyle = 'rgba(6,16,34,.35)';
+  g.beginPath();
+  g.moveTo(W * 0.40, shY + H * 0.005); g.lineTo(W * 0.60, shY + H * 0.005);
+  g.lineTo(W * 0.5, shY + H * 0.075); g.closePath(); g.fill();
   /* neck */
   g.fillStyle = skin;
   g.fillRect(W / 2 - W * 0.085, H * 0.63, W * 0.17, H * 0.14);
@@ -7055,24 +7075,38 @@ function drawPortrait(cv, name, num, prof, role) {
   }
   g.fill();
   /* brows, eyes, nose, mouth */
-  g.strokeStyle = 'rgba(0,0,0,.55)'; g.lineWidth = 1.6;
-  g.beginPath(); g.moveTo(cx - rx * 0.52, cy - ry * 0.12); g.lineTo(cx - rx * 0.18, cy - ry * 0.16); g.stroke();
-  g.beginPath(); g.moveTo(cx + rx * 0.52, cy - ry * 0.12); g.lineTo(cx + rx * 0.18, cy - ry * 0.16); g.stroke();
+  /* heavy angled brows: the whole face reads determined from them */
+  g.fillStyle = prof.hair; g.strokeStyle = prof.hair;
+  g.beginPath();
+  g.moveTo(cx - rx * 0.62, cy - ry * 0.20); g.lineTo(cx - rx * 0.14, cy - ry * 0.10);
+  g.lineTo(cx - rx * 0.16, cy - ry * 0.01); g.lineTo(cx - rx * 0.60, cy - ry * 0.10);
+  g.closePath(); g.fill();
+  g.beginPath();
+  g.moveTo(cx + rx * 0.62, cy - ry * 0.20); g.lineTo(cx + rx * 0.14, cy - ry * 0.10);
+  g.lineTo(cx + rx * 0.16, cy - ry * 0.01); g.lineTo(cx + rx * 0.60, cy - ry * 0.10);
+  g.closePath(); g.fill();
+  /* eyes, narrowed under a heavy upper lid */
   g.fillStyle = '#f6fbff';
-  g.beginPath(); g.ellipse(cx - rx * 0.36, cy + ry * 0.02, rx * 0.17, ry * 0.1, 0, 0, Math.PI * 2); g.fill();
-  g.beginPath(); g.ellipse(cx + rx * 0.36, cy + ry * 0.02, rx * 0.17, ry * 0.1, 0, 0, Math.PI * 2); g.fill();
+  g.beginPath(); g.ellipse(cx - rx * 0.34, cy + ry * 0.04, rx * 0.15, ry * 0.075, -0.06, 0, Math.PI * 2); g.fill();
+  g.beginPath(); g.ellipse(cx + rx * 0.34, cy + ry * 0.04, rx * 0.15, ry * 0.075, 0.06, 0, Math.PI * 2); g.fill();
   g.fillStyle = '#20160f';
-  g.beginPath(); g.arc(cx - rx * 0.34, cy + ry * 0.02, rx * 0.07, 0, Math.PI * 2); g.fill();
-  g.beginPath(); g.arc(cx + rx * 0.38, cy + ry * 0.02, rx * 0.07, 0, Math.PI * 2); g.fill();
+  g.beginPath(); g.arc(cx - rx * 0.32, cy + ry * 0.05, rx * 0.062, 0, Math.PI * 2); g.fill();
+  g.beginPath(); g.arc(cx + rx * 0.36, cy + ry * 0.05, rx * 0.062, 0, Math.PI * 2); g.fill();
+  g.fillStyle = 'rgba(0,0,0,.55)';
+  g.beginPath(); g.ellipse(cx - rx * 0.34, cy - ry * 0.005, rx * 0.16, ry * 0.045, -0.10, 0, Math.PI * 2); g.fill();
+  g.beginPath(); g.ellipse(cx + rx * 0.34, cy - ry * 0.005, rx * 0.16, ry * 0.045, 0.10, 0, Math.PI * 2); g.fill();
   g.strokeStyle = 'rgba(0,0,0,.28)'; g.lineWidth = 1.4;
   g.beginPath(); g.moveTo(cx, cy + ry * 0.06); g.lineTo(cx + rx * 0.08, cy + ry * 0.34); g.stroke();
-  g.strokeStyle = 'rgba(60,20,20,.65)'; g.lineWidth = 2;
-  g.beginPath(); g.moveTo(cx - rx * 0.26, cy + ry * 0.58); g.quadraticCurveTo(cx, cy + ry * 0.7, cx + rx * 0.26, cy + ry * 0.58); g.stroke();
-  /* number on the shirt, bottom right, as on the kit */
-  g.fillStyle = 'rgba(255,255,255,.92)';
-  g.font = '900 ' + Math.round(W * 0.17) + 'px system-ui,sans-serif';
-  g.textAlign = 'right'; g.textBaseline = 'alphabetic';
-  g.fillText(String(num), W - 8, H - 8);
+  /* a straight, set mouth, and a squarer jaw than a plain ellipse */
+  g.strokeStyle = 'rgba(60,20,20,.75)'; g.lineWidth = 2.4;
+  g.beginPath(); g.moveTo(cx - rx * 0.24, cy + ry * 0.62); g.lineTo(cx + rx * 0.24, cy + ry * 0.60); g.stroke();
+  g.fillStyle = skin;
+  g.beginPath(); g.ellipse(cx, cy + ry * 0.52, rx * 0.74, ry * 0.36, 0, 0, Math.PI); g.fill();
+  /* number on the chest, right of centre and small, as on the kit */
+  g.fillStyle = 'rgba(255,255,255,.7)';
+  g.font = '900 ' + Math.round(W * 0.072) + 'px system-ui,sans-serif';
+  g.textAlign = 'left'; g.textBaseline = 'alphabetic';
+  g.fillText(String(num), W * 0.70, H - 10);
   /* role tag top-left */
   g.fillStyle = 'rgba(6,16,34,.72)';
   g.fillRect(0, 0, W * 0.42, 14);
@@ -7132,6 +7166,8 @@ const SIGN_NAMES = ['Rami', 'Hazem', 'Bilal', 'Anas', 'Marwan', 'Yehia', 'Amr', 
 const SIGN_ROLES = ['GK', 'DEF', 'DEF', 'MID', 'MID', 'ATT'];
 const NATS = ['EGY', 'BRA', 'ARG', 'POR', 'FRA', 'ESP', 'ENG', 'NGA', 'GHA', 'MAR', 'SEN', 'ITA', 'GER', 'NED', 'BEL', 'CRO', 'SRB', 'DEN', 'SWE', 'TUR'];
 function natOf(name) { return NATS[nameHash(name) % NATS.length]; }
+/* a shirt number that belongs to the player: 2 to 98, never 0, always the same */
+function shirtNo(name) { return 2 + (nameHash(name) % 97); }
 const SIGN_SURNAMES = ['Bakr', 'Fahmy', 'Nasser', 'Halim', 'Zaki', 'Sobhi', 'Mansour', 'Riad', 'Darwish', 'Farid',
   'Costa', 'Silva', 'Moro', 'Kovac', 'Petrov', 'Rossi', 'Duarte', 'Vega', 'Lind', 'Bakke'];
 
@@ -7180,7 +7216,7 @@ function rollSigning(band, role, taken, takenRoles) {
     if (!cands.length) return null;
     const name = cands[Math.floor(Math.random() * cands.length)];
     const prof = playerProfile(name, 0, r);
-    return { name, role: r, nat: natOf(name), ovr: prof.ovr, pace: prof.pace, sho: prof.sho, pas: prof.pas, dri: prof.dri, def: prof.def, phy: prof.phy };
+    return { name, role: r, nat: natOf(name), num: shirtNo(name), ovr: prof.ovr, pace: prof.pace, sho: prof.sho, pas: prof.pas, dri: prof.dri, def: prof.def, phy: prof.phy };
   };
   let got = role ? pick(role) : null;
   if (!got) {
@@ -7226,7 +7262,7 @@ function renderPacks() {
     list.querySelectorAll('[data-sign]').forEach(el => {
       el.onclick = () => {
         const c = clubList()[+el.dataset.sign];
-        if (c) openPlayerCard(c.name, 0, 30 + (+el.dataset.sign), c.role);   // (name, slot, number, role)
+        if (c) openPlayerCard(c.name, 0, c.num || shirtNo(c.name), c.role);   // (name, slot, number, role)
       };
     });
   }
@@ -7298,16 +7334,50 @@ function pkDraw() {
   const box = document.getElementById('pkCards');
   const c = s.list[s.i];
   if (!c) return;
-  box.innerHTML =
-    '<div class="pk-one ' + s.pack.tier + '">' +
-      '<div class="pk-l pk-n">' + c.name + '</div>' +
-      '<div class="pk-l pk-nat">' + c.nat + '</div>' +
-      '<div class="pk-l pk-pos">' + c.role + '</div>' +
-      '<div class="pk-l pk-ovr">' + c.ovr + '</div>' +
-    '</div>';
-  const els = box.querySelectorAll('.pk-l');
-  for (let i = 0; i <= s.step && i < els.length; i++) els[i].classList.add('on');
-  if (s.step >= els.length) box.querySelector('.pk-one').classList.add('full');
+  if (!box.querySelector('.pk-tcard') || box.dataset.for !== String(s.i)) {
+    box.dataset.for = String(s.i);
+    /* the card slams down and light and smoke burst from where it hits */
+    /* dust kicked up where the card lands: it scatters outward, drifts up and settles */
+    let puffs = '';
+    const N = 12;
+    for (let i = 0; i < N; i++) {
+      const side = i % 2 ? 1 : -1;
+      const spread = 14 + Math.random() * 46;
+      const x = side * spread;
+      const y = -6 - Math.random() * 34;
+      const sc = 0.7 + Math.random() * 1.1;
+      puffs += '<u style="--x:' + x.toFixed(0) + 'px;--y:' + y.toFixed(0) + 'px;--s:' + sc.toFixed(2) +
+        ';--d:' + (i * 0.022).toFixed(2) + 's"></u>';
+    }
+    box.innerHTML =
+      '<div class="pk-wrap">' +
+        '<div class="pk-tcard ' + s.pack.tier + '">' +
+          '<div class="pk-shine"></div>' +
+          '<canvas class="pk-face" width="208" height="216"></canvas>' +
+          '<div class="pk-band"></div>' +
+          '<div class="pk-rate"><b>' + c.ovr + '</b><i>OVR</i></div>' +
+          '<div class="pk-tname">' + c.name + '</div>' +
+          '<div class="pk-tnat">' + c.nat + '</div>' +
+          '<div class="pk-tpos">' + c.role + '</div>' +
+        '</div>' +
+        '<div class="pk-burst"><b></b><i></i>' + puffs + '</div>' +
+      '</div>';
+  }
+  const card = box.querySelector('.pk-tcard');
+  card.classList.add('landed');
+  if (s.step >= 1) {
+    const cv = card.querySelector('.pk-face');
+    if (cv && !cv.dataset.drawn) {
+      /* the same portrait the player card draws, from the same name and position */
+      drawPortrait(cv, c.name, c.num || shirtNo(c.name), playerProfile(c.name, 0, c.role), c.role);
+      cv.dataset.drawn = '1';
+    }
+    card.classList.add('face');
+  }
+  if (s.step >= 2) card.classList.add('nat');
+  if (s.step >= 3) card.classList.add('pos');
+  if (s.step >= 4) card.classList.add('rate');
+  if (s.step >= 5) card.classList.add('done');
   const t = document.getElementById('pkTitle');
   if (t) t.textContent = s.pack.name + '  \u00B7  ' + (s.i + 1) + ' / ' + s.list.length;
 }
@@ -7316,24 +7386,24 @@ function pkStep() {
   const s = pkSeq; if (!s) return;
   clearTimeout(s.timer);
   pkDraw();
+  /* six beats per player: card, portrait, nationality, position, rating, finished.
+     At this pace a three player pack runs about twelve seconds. */
   s.timer = setTimeout(() => {
-    const lines = 4;
-    if (s.step < lines) { s.step++; pkStep(); return; }
-    /* the card has been shown: next player, or collect */
+    if (s.step < 5) { s.step++; pkStep(); return; }
     if (s.i + 1 < s.list.length) {
       s.i++; s.step = 0;
-      s.timer = setTimeout(pkStep, 320);
+      s.timer = setTimeout(pkStep, 420);
     } else {
       const b = document.getElementById('pkCollect');
       if (b) b.style.display = '';
     }
-  }, s.step === 0 ? 420 : 460);
+  }, s.step === 5 ? 700 : 520);
 }
 
 function pkSkip() {                    // a tap moves it on
   const s = pkSeq; if (!s) return;
   clearTimeout(s.timer);
-  if (s.step < 4) { s.step++; pkStep(); }
+  if (s.step < 5) { s.step++; pkStep(); }
   else if (s.i + 1 < s.list.length) { s.i++; s.step = 0; pkStep(); }
 }
 
