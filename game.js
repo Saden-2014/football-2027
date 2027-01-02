@@ -7240,15 +7240,24 @@ function openPack(id) {
   const pulled = [];
   /* roles that can actually reach this pack's floor, and one name per pack: the base
      name counts, so "Dario" and "Dario Lind" cannot both turn up */
-  const bag = roleBag(p.count).filter(r => roleRange(r).max >= p.min);
+  /* the positions this pack can actually fill, and a mix of them: no position three
+     times, and the least-used one goes first */
+  const achievable = ['GK', 'DEF', 'MID', 'ATT'].filter(r => roleRange(r).max >= p.min);
+  const usedPos = {};
   const taken = new Set(clubList().map(c => baseName(c.name))
     .concat(squadNow().bench.map(baseName)).concat(squadNow().lineup.map(baseName)));
   const takenRoles = new Set();
   for (let i = 0; i < p.count; i++) {
-    const c = rollSigning(p, bag[i % Math.max(1, bag.length)], taken, takenRoles);
+    let roles = achievable.filter(r => (usedPos[r] || 0) < 2);
+    if (!roles.length) roles = achievable.slice();
+    const least = Math.min.apply(null, roles.map(r => usedPos[r] || 0));
+    const pool = roles.filter(r => (usedPos[r] || 0) === least);
+    const wantRole = pool[Math.floor(Math.random() * pool.length)];
+    const c = rollSigning(p, wantRole, taken, takenRoles);
     if (!c) break;                       // never a card below the pack's floor
     taken.add(baseName(c.name));
     takenRoles.add(c.role);
+    usedPos[c.role] = (usedPos[c.role] || 0) + 1;
     pulled.push(c);
   }
   if (pulled.length < p.count) {
