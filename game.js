@@ -7080,7 +7080,7 @@ const TRAIN_DRILLS = [
   { id: 'fouls',    name: 'FOULS & SET PIECES', ic: '\u26A0', desc: 'Dead-ball situations', live: false },
   { id: 'passing',  name: 'PASSING TRAINING', ic: '\u2194', desc: 'Find the man in space', live: true },
   { id: 'shooting', name: 'SHOOTING TRAINING', ic: '\uD83E\uDD45', desc: 'Finish from 18-26 m', live: true },
-  { id: 'dribbling',name: 'DRIBBLING TRAINING', ic: '\uD83D\uDC63', desc: 'Close control in space', live: false },
+  { id: 'dribbling',name: 'DRIBBLING TRAINING', ic: '\uD83D\uDC63', desc: 'Carry it past two men', live: true },
   { id: 'defending',name: 'DEFENDING TRAINING', ic: '\uD83D\uDEE1', desc: 'Tackling and positioning', live: false },
   { id: 'keeper',   name: 'GOALKEEPER TRAINING', ic: '\uD83E\uDD4C', desc: 'Saves and handling', live: false },
   { id: 'crossing', name: 'CROSSING TRAINING', ic: '\u27A1', desc: 'Deliver into the box', live: false },
@@ -7149,6 +7149,18 @@ function trainSetup() {
     const x = gx - 26 - Math.random() * 6, z = (Math.random() - 0.5) * 14;
     beginRestart('freekick', 1, x, z);
     placeWall(-1, new THREE.Vector3(gx, 0, 0), new THREE.Vector3(x, 0, z));
+  } else if (kind === 'dribbling') {
+    /* two men in the way, nobody else near: the drill is carrying it past them */
+    for (const q of players) {
+      if (q === controlled) continue;
+      if (q.team === 1) q.pos.set(-30 - Math.random() * 8, 0, (Math.random() - 0.5) * 30);
+      else q.pos.set(30 + Math.random() * 8, 0, (Math.random() - 0.5) * 30);
+    }
+    controlled.pos.set(0, 0, 0); controlled.vel.set(0, 0, 0);
+    giveBall(controlled);
+    const ops = players.filter(q => q.team === -1 && q.role !== 'GK').slice(0, 2);
+    ops.forEach((q, i) => { q.pos.set(7 + i * 3, 0, i ? -2.4 : 2.4); q.vel.set(0, 0, 0); });
+    TRAIN.target = null;
   } else if (kind === 'shooting') {
     /* a shooting position with the keeper where he lives, not a set piece */
     for (const q of players) {
@@ -7179,7 +7191,7 @@ function trainSetup() {
   const hud = document.getElementById('tcnHud');
   const nm = document.getElementById('tcnHudName');
   const gl = document.getElementById('tcnHudGoalLbl');
-  if (gl) gl.textContent = kind === 'passing' ? 'COMPLETED' : 'GOALS';
+  if (gl) gl.textContent = kind === 'passing' ? 'COMPLETED' : kind === 'dribbling' ? 'PAST THEM' : 'GOALS';
   if (nm) nm.textContent = (TRAIN_DRILLS.find(d => d.id === kind) || {}).name || 'TRAINING';
   if (hud) hud.classList.add('show');
   trainHud();
@@ -7224,6 +7236,13 @@ function trainingWatch(dt) {
     return;
   }
   TRAIN.t += dt;
+  if (TRAIN.kind === 'dribbling') {
+    /* past them with the ball still at his feet */
+    if (ball.owner === controlled && controlled.pos.x > 12) { trainRecord('GOAL'); return; }
+    if (ball.owner && ball.owner.team === -1) { trainRecord('MISS'); return; }
+    if (TRAIN.t > 10) { trainRecord('MISS'); return; }
+    return;
+  }
   if (TRAIN.kind === 'passing') {
     const t = TRAIN.target;
     if (t && ball.owner === t) { trainRecord('GOAL'); return; }
