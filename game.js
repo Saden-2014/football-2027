@@ -7146,25 +7146,52 @@ function roleBag(n) {
   return out;
 }
 
-function rollSigning(band, role, taken) {
-  const used = taken || new Set(clubList().map(c => c.name).concat(HOME_NAMES).concat(BENCH_NAMES));
-  let best = null;
-  for (let tries = 0; tries < 240; tries++) {
-    /* a first name, or a first name with a surname: the surname changes the hash, which
-       is what lets a gold pack actually reach its band instead of settling for nearest */
-    const first = SIGN_NAMES[Math.floor(Math.random() * SIGN_NAMES.length)];
-    const name = tries % 3 === 0 ? first
-      : first + ' ' + SIGN_SURNAMES[Math.floor(Math.random() * SIGN_SURNAMES.length)];
-    if (used.has(name)) continue;
-    if (!role) role = SIGN_ROLES[Math.floor(Math.random() * SIGN_ROLES.length)];
-    const prof = playerProfile(name, 0, role);
-    const ovr = prof.ovr;
-    if (ovr >= band.min && ovr <= band.max) return { name, role, nat: natOf(name), ovr, pace: prof.pace, sho: prof.sho, pas: prof.pas, dri: prof.dri, def: prof.def, phy: prof.phy };
-    const miss = ovr < band.min ? band.min - ovr : ovr - band.max;
-    if (!best || miss < best.miss) best = { name, role, ovr, miss, prof };
+/* every name a signing can have: a first name, or a first name with a surname */
+let SIGN_POOL = null;
+function signPool() {
+  if (SIGN_POOL) return SIGN_POOL;
+  SIGN_POOL = [];
+  for (const f of SIGN_NAMES) {
+    SIGN_POOL.push(f);
+    for (const sn of SIGN_SURNAMES) SIGN_POOL.push(f + ' ' + sn);
   }
-  if (best) return { name: best.name, role: best.role, nat: natOf(best.name), ovr: best.ovr, pace: best.prof.pace, sho: best.prof.sho, pas: best.prof.pas, dri: best.prof.dri, def: best.prof.def, phy: best.prof.phy };
-  return { name: SIGN_NAMES[0], role: 'MID', nat: natOf(SIGN_NAMES[0]), ovr: band.min };
+  return SIGN_POOL;
+}
+function baseName(n) { return String(n).split(' ')[0]; }
+
+/* what a role can actually be rated, so a pack never promises a floor it cannot reach */
+const ROLE_RANGE = {};
+function roleRange(role) {
+  if (ROLE_RANGE[role]) return ROLE_RANGE[role];
+  let mn = 99, mx = 0;
+  for (const n of signPool()) { const o = playerProfile(n, 0, role).ovr; if (o < mn) mn = o; if (o > mx) mx = o; }
+  ROLE_RANGE[role] = { min: mn, max: mx };
+  return ROLE_RANGE[role];
+}
+
+function rollSigning(band, role, taken, takenRoles) {
+  const used = taken || new Set(clubList().map(c => baseName(c.name)).concat(HOME_NAMES).concat(BENCH_NAMES));
+  const pick = (r) => {
+    const cands = signPool().filter(n => {
+      if (used.has(baseName(n))) return false;
+      const o = playerProfile(n, 0, r).ovr;
+      return o >= band.min && o <= band.max;
+    });
+    if (!cands.length) return null;
+    const name = cands[Math.floor(Math.random() * cands.length)];
+    const prof = playerProfile(name, 0, r);
+    return { name, role: r, nat: natOf(name), ovr: prof.ovr, pace: prof.pace, sho: prof.sho, pas: prof.pas, dri: prof.dri, def: prof.def, phy: prof.phy };
+  };
+  let got = role ? pick(role) : null;
+  if (!got) {
+    /* that role cannot reach the band, or every name is taken: any role that can */
+    let roles = SIGN_ROLES.filter(r => roleRange(r).max >= band.min);
+    for (let i = roles.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); const t = roles[i]; roles[i] = roles[j]; roles[j] = t; }
+    /* a pack is a squad: roles not already in it come first, so it is not three keepers */
+    if (takenRoles && takenRoles.size) roles = roles.filter(r => !takenRoles.has(r)).concat(roles.filter(r => takenRoles.has(r)));
+    for (const r of roles) { got = pick(r); if (got) break; }
+  }
+  return got;   // null means the band is exhausted: the caller decides, never a below-floor card
 }
 
 function renderPacks() {
@@ -7211,13 +7238,25 @@ function openPack(id) {
   if ((APP.coins || 0) < p.price) { toast('Not enough coins'); return; }
   APP.coins -= p.price;
   const pulled = [];
-  const bag = roleBag(p.count);
-  /* one name per pack: two Tamer cards in one pack is a bug, not a coincidence */
-  const taken = new Set(clubList().map(c => c.name).concat(squadNow().bench).concat(squadNow().lineup));
+  /* roles that can actually reach this pack's floor, and one name per pack: the base
+     name counts, so "Dario" and "Dario Lind" cannot both turn up */
+  const bag = roleBag(p.count).filter(r => roleRange(r).max >= p.min);
+  const taken = new Set(clubList().map(c => baseName(c.name))
+    .concat(squadNow().bench.map(baseName)).concat(squadNow().lineup.map(baseName)));
+  const takenRoles = new Set();
   for (let i = 0; i < p.count; i++) {
-    const c = rollSigning(p, bag[i], taken);
-    taken.add(c.name);
+    const c = rollSigning(p, bag[i % Math.max(1, bag.length)], taken, takenRoles);
+    if (!c) break;                       // never a card below the pack's floor
+    taken.add(baseName(c.name));
+    takenRoles.add(c.role);
     pulled.push(c);
+  }
+  if (pulled.length < p.count) {
+    /* the pool ran dry for this band: hand the coins back rather than short-change him */
+    APP.coins += p.price;
+    saveApp(); renderCoins(); renderPacks();
+    toast('That pack is sold out of names, coins refunded');
+    return;
   }
   APP._lastPull = pulled;
   APP.club = clubList().concat(pulled);
