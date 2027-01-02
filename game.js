@@ -1369,7 +1369,7 @@ function releaseStrike(p) {
 }
 
 /* ---- headers and volleys: the ball is in the air, so nobody owns it ---- */
-const AIR = { head: { contact: 0.15, end: 0.46 },
+const AIR = { head: { contact: 0.09, end: 0.46 },
               volley: { contact: 0.19, end: 0.50 } };
 
 function airStrike(p, mul) {
@@ -1421,6 +1421,9 @@ function releaseAir(p) {
   a.hit = true;
   const dx = ball.pos.x - p.pos.x, dz = ball.pos.z - p.pos.z;
   if (Math.hypot(dx, dz) > (a.kind === 'head' ? 2.45 : 2.0)) return;   // it never came within reach
+  /* a header only counts if the ball is still at head height: if it has already
+     dropped past his chest there is nothing up there to head */
+  if (a.kind === 'head' && ball.pos.y < 1.15) { p.air = null; return; }
   ballTo(a.target, a.power, a.lift, p);
   match.shotCam = 0.85;
   if (p.team === 1) match.stats.shotsH++; else match.stats.shotsA++;
@@ -1428,7 +1431,9 @@ function releaseAir(p) {
     /* the contact is a fraction of a second: hold it so it can be seen */
     slowT = Math.max(slowT, SLOW_LEN * 0.85);
     cameraShake(0.15, 0.18);
-    showHint('HEADER!', 1200);
+    /* the contact is too fast to read at match distance, so it gets the same
+       on-screen banner a goal and a save get */
+    showBanner('HEADER!', p.name || '');
   } else if (p === controlled) showHint('Volley!', 900);
 }
 
@@ -4737,7 +4742,7 @@ function updateMatch(dt) {
         p.air.t += dt;
         const A = AIR[p.air.kind];
         if (!p.air.hit && p.air.t >= A.contact) releaseAir(p);
-        if (p.air.t >= A.end) p.air = null;
+        if (p.air && p.air.t >= A.end) p.air = null;   // releaseAir can drop a header that missed high
       }
       if (p.tackleCd > 0) p.tackleCd -= dt;
       if (p.challenge) { p.challenge.t -= dt; if (p.challenge.t <= 0) resolveChallenge(p); }
