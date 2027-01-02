@@ -6926,6 +6926,138 @@ function applySquad() {
 }
 
 let tmPick = -1;
+
+/* ---------------------------------------------------------
+   PLAYER CARDS
+   ---------------------------------------------------------
+   A face drawn in code from the same features the 3D model is built from -
+   the same four skin tones picked by squad index, the same three hair colours,
+   the same shirt colour and number - and a rating read off what the match
+   actually simulates: the role's base speed is pace, and the rest follows the
+   job the engine gives that role, spread per player by a hash of his name so a
+   squad is not eleven identical men. Nothing here changes the match: the card
+   is a read-out, and the AI difficulty is untouched. */
+const SKIN_TONES = [0xd9a06a, 0xc98f5e, 0x8d5a3b, 0xe6b68c];   // the model's own four
+const HAIR_COLS = ['#1a1410', '#2b1d12', '#0f0d0b'];             // the model's own three
+
+function nameHash(t) {
+  let h = 2166136261;
+  for (let i = 0; i < t.length; i++) { h ^= t.charCodeAt(i); h = Math.imul(h, 16777619); }
+  return h >>> 0;
+}
+
+function playerProfile(name, slotIdx, role) {
+  const h = nameHash(name + '|' + role);
+  const j = (n) => (((h >>> (n * 4)) & 15) / 15 - 0.5);          // -0.5..0.5, stable per name
+  const base = role === 'ATT' ? 7.6 : role === 'MID' ? 7.2 : 6.9; // the engine's base speed by role
+  const clampA = (v) => Math.round(THREE.MathUtils.clamp(v, 42, 96));
+  const gk = role === 'GK';
+  const pace = clampA(62 + (base - 6.9) * 40 + j(0) * 12);
+  const sho = clampA((role === 'ATT' ? 78 : role === 'MID' ? 62 : gk ? 30 : 36) + j(1) * 16);
+  const pas = clampA((role === 'MID' ? 80 : role === 'ATT' ? 66 : gk ? 62 : 56) + j(2) * 14);
+  const dri = clampA((role === 'ATT' ? 80 : role === 'MID' ? 74 : gk ? 44 : 50) + j(3) * 14);
+  const def = clampA((role === 'DEF' || gk ? 84 : role === 'MID' ? 60 : 28) + j(4) * 16);
+  const phy = clampA((role === 'DEF' || gk ? 80 : role === 'MID' ? 66 : 62) + j(5) * 14);
+  const w = role === 'ATT' ? { pace: 1.3, sho: 1.5, pas: 0.9, dri: 1.2, def: 0.2, phy: 0.6 }
+          : role === 'MID' ? { pace: 1.0, sho: 0.9, pas: 1.4, dri: 1.1, def: 1.0, phy: 0.9 }
+          : gk ? { pace: 0.5, sho: 0.2, pas: 0.6, dri: 0.4, def: 1.6, phy: 1.3 }
+          : { pace: 0.9, sho: 0.3, pas: 0.8, dri: 0.6, def: 1.5, phy: 1.2 };
+  const sumW = w.pace + w.sho + w.pas + w.dri + w.def + w.phy;
+  const ovr = Math.round((pace * w.pace + sho * w.sho + pas * w.pas + dri * w.dri + def * w.def + phy * w.phy) / sumW);
+  return { pace, sho, pas, dri, def, phy, ovr, skin: SKIN_TONES[slotIdx % 4], hair: HAIR_COLS[h % 3], h };
+}
+
+function drawPortrait(cv, name, num, prof, role) {
+  const g = cv.getContext('2d'), W = cv.width, H = cv.height;
+  const skin = '#' + prof.skin.toString(16).padStart(6, '0');
+  const shirt = '#' + HOME_KIT.shirt.toString(16).padStart(6, '0');
+  const bg = g.createLinearGradient(0, 0, 0, H);
+  bg.addColorStop(0, '#12305f'); bg.addColorStop(1, '#071226');
+  g.fillStyle = bg; g.fillRect(0, 0, W, H);
+  /* shirt and shoulders */
+  g.fillStyle = shirt;
+  g.beginPath(); g.ellipse(W / 2, H + 12, W * 0.52, H * 0.30, 0, Math.PI, 0); g.fill();
+  g.fillStyle = 'rgba(255,255,255,.14)';
+  g.beginPath(); g.ellipse(W / 2, H + 14, W * 0.52, H * 0.30, 0, Math.PI, Math.PI * 1.5); g.fill();
+  /* neck */
+  g.fillStyle = skin;
+  g.fillRect(W / 2 - W * 0.085, H * 0.63, W * 0.17, H * 0.14);
+  /* head */
+  const cx = W / 2, cy = H * 0.45, rx = W * 0.185, ry = H * 0.235;
+  g.beginPath(); g.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2); g.fill();
+  /* ears */
+  g.beginPath(); g.ellipse(cx - rx, cy + ry * 0.08, rx * 0.16, ry * 0.2, 0, 0, Math.PI * 2); g.fill();
+  g.beginPath(); g.ellipse(cx + rx, cy + ry * 0.08, rx * 0.16, ry * 0.2, 0, 0, Math.PI * 2); g.fill();
+  /* cheek shading so the face is not a flat disc */
+  const sh = g.createRadialGradient(cx - rx * 0.35, cy - ry * 0.35, rx * 0.2, cx, cy, rx * 1.25);
+  sh.addColorStop(0, 'rgba(255,255,255,.16)'); sh.addColorStop(1, 'rgba(0,0,0,.22)');
+  g.fillStyle = sh; g.beginPath(); g.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2); g.fill();
+  /* hair: three styles, the same three the model uses */
+  const hv = prof.h % 3;
+  g.fillStyle = prof.hair;
+  g.beginPath();
+  if (hv === 0) {          // short crop
+    g.ellipse(cx, cy - ry * 0.42, rx * 1.03, ry * 0.62, 0, Math.PI, 0);
+  } else if (hv === 1) {   // buzz with a straight hairline
+    g.ellipse(cx, cy - ry * 0.5, rx * 1.02, ry * 0.5, 0, Math.PI, 0);
+  } else {                 // taller, rounded
+    g.ellipse(cx, cy - ry * 0.58, rx * 1.06, ry * 0.72, 0, Math.PI, 0);
+  }
+  g.fill();
+  /* brows, eyes, nose, mouth */
+  g.strokeStyle = 'rgba(0,0,0,.55)'; g.lineWidth = 1.6;
+  g.beginPath(); g.moveTo(cx - rx * 0.52, cy - ry * 0.12); g.lineTo(cx - rx * 0.18, cy - ry * 0.16); g.stroke();
+  g.beginPath(); g.moveTo(cx + rx * 0.52, cy - ry * 0.12); g.lineTo(cx + rx * 0.18, cy - ry * 0.16); g.stroke();
+  g.fillStyle = '#f6fbff';
+  g.beginPath(); g.ellipse(cx - rx * 0.36, cy + ry * 0.02, rx * 0.17, ry * 0.1, 0, 0, Math.PI * 2); g.fill();
+  g.beginPath(); g.ellipse(cx + rx * 0.36, cy + ry * 0.02, rx * 0.17, ry * 0.1, 0, 0, Math.PI * 2); g.fill();
+  g.fillStyle = '#20160f';
+  g.beginPath(); g.arc(cx - rx * 0.34, cy + ry * 0.02, rx * 0.07, 0, Math.PI * 2); g.fill();
+  g.beginPath(); g.arc(cx + rx * 0.38, cy + ry * 0.02, rx * 0.07, 0, Math.PI * 2); g.fill();
+  g.strokeStyle = 'rgba(0,0,0,.28)'; g.lineWidth = 1.4;
+  g.beginPath(); g.moveTo(cx, cy + ry * 0.06); g.lineTo(cx + rx * 0.08, cy + ry * 0.34); g.stroke();
+  g.strokeStyle = 'rgba(60,20,20,.65)'; g.lineWidth = 2;
+  g.beginPath(); g.moveTo(cx - rx * 0.26, cy + ry * 0.58); g.quadraticCurveTo(cx, cy + ry * 0.7, cx + rx * 0.26, cy + ry * 0.58); g.stroke();
+  /* number on the shirt, bottom right, as on the kit */
+  g.fillStyle = 'rgba(255,255,255,.92)';
+  g.font = '900 ' + Math.round(W * 0.17) + 'px system-ui,sans-serif';
+  g.textAlign = 'right'; g.textBaseline = 'alphabetic';
+  g.fillText(String(num), W - 8, H - 8);
+  /* role tag top-left */
+  g.fillStyle = 'rgba(6,16,34,.72)';
+  g.fillRect(0, 0, W * 0.42, 14);
+  g.fillStyle = '#9fc4ff'; g.font = '800 9px system-ui,sans-serif'; g.textAlign = 'left';
+  g.fillText(role, 6, 10);
+}
+
+let pcOpenFor = null;
+function openPlayerCard(name, slotIdx, num, role) {
+  const ov = document.getElementById('ovCard');
+  if (!ov) return;
+  const prof = playerProfile(name, slotIdx, role);
+  const cv = document.getElementById('pcFace');
+  if (cv) drawPortrait(cv, name, num, prof, role);
+  const set = (id, v) => { const e = document.getElementById(id); if (e) e.textContent = v; };
+  set('pcOvr', prof.ovr); set('pcName', name); set('pcRole', role + ' \u00B7 #' + num);
+  const rows = [['PAC', prof.pace], ['SHO', prof.sho], ['PAS', prof.pas], ['DRI', prof.dri], ['DEF', prof.def], ['PHY', prof.phy]];
+  const at = document.getElementById('pcAttrs');
+  if (at) at.innerHTML = rows.map(r =>
+    '<div class="pc-att"><u>' + r[0] + '</u><b>' + r[1] + '</b><span class="pc-bar"><s style="width:' + r[1] + '%"></s></span></div>').join('');
+  pcOpenFor = name;
+  ov.classList.add('show');
+}
+function closePlayerCard() {
+  const ov = document.getElementById('ovCard');
+  if (ov) ov.classList.remove('show');
+  pcOpenFor = null;
+}
+(function wireCard() {
+  const btn = document.getElementById('pcClose');
+  if (btn) btn.addEventListener('click', closePlayerCard);
+  const ov = document.getElementById('ovCard');
+  if (ov) ov.addEventListener('pointerdown', (e) => { if (e.target === ov) closePlayerCard(); });
+})();
+
 function renderTeamMgmt() {
   renderCoins();
   const sq = squadNow();
@@ -6937,10 +7069,12 @@ function renderTeamMgmt() {
   xi.innerHTML = sq.lineup.map((n, i) => {
     const s = slots[i] || { role: 'MID', num: 0 };
     return '<div class="tm-row' + (tmPick === i ? ' sel' : '') + '" data-starter="' + i + '"><b>' + s.num + '</b>' + n +
-      '<i>' + s.role + '</i><span class="cap' + (sq.captain === i ? ' on' : '') + '" data-cap="' + i + '">C</span></div>';
+      '<i>' + s.role + '</i><span class="cap' + (sq.captain === i ? ' on' : '') + '" data-cap="' + i + '">C</span>' +
+      '<span class="tm-info" data-info="' + i + '" title="Player card">i</span></div>';
   }).join('');
   bench.innerHTML = sq.bench.map((n, i) =>
-    '<div class="tm-row" data-sub="' + i + '"><b>SUB</b>' + n + '</div>').join('');
+    '<div class="tm-row" data-sub="' + i + '"><b>SUB</b>' + n +
+    '<span class="tm-info" data-info="b' + i + '" title="Player card">i</span></div>').join('');
   const hint = $('tmHint'), capNote = $('tmCapNote');
   if (hint) hint.textContent = tmPick >= 0
     ? 'Now tap a sub to bring him on for ' + sq.lineup[tmPick] + '.'
@@ -6955,6 +7089,18 @@ function renderTeamMgmt() {
     ev.stopPropagation();
     uiClick(); sq.captain = parseInt(el.dataset.cap, 10); saveApp(); renderTeamMgmt();
     toast('Captain: ' + sq.lineup[sq.captain]);
+  });
+  xi.querySelectorAll('[data-info]').forEach(el => el.onclick = (ev) => {
+    ev.stopPropagation();
+    const i = parseInt(el.dataset.info, 10);
+    const sl = slots[i] || { num: 0, role: 'MID' };
+    uiClick(); openPlayerCard(sq.lineup[i], i, sl.num, sl.role);
+  });
+  bench.querySelectorAll('[data-info]').forEach(el => el.onclick = (ev) => {
+    ev.stopPropagation();
+    const j = parseInt(String(el.dataset.info).slice(1), 10);
+    const BR = ['MID', 'ATT', 'DEF', 'MID', 'DEF'];      // the bench is a squad, not a pile of subs
+    uiClick(); openPlayerCard(sq.bench[j], 11 + j, 12 + j, BR[j % BR.length]);
   });
   xi.querySelectorAll('[data-starter]').forEach(el => el.onclick = () => {
     uiClick(); const i = parseInt(el.dataset.starter, 10); tmPick = (tmPick === i ? -1 : i); renderTeamMgmt();

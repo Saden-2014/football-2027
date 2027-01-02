@@ -238,6 +238,27 @@
   #rotate span{display:block;font-size:11.5px;letter-spacing:1px;color:#8fb6e8;font-weight:700;margin-top:8px}
   @media (orientation:portrait) and (max-width:900px){ #rotate{display:grid} }
 
+  /* ---------- player card ---------- */
+  .tm-info{margin-left:4px;width:14px;height:14px;border-radius:50%;display:grid;place-items:center;
+    font:700 8px/1 system-ui,sans-serif;color:#0b1b34;background:#8fb4e8;flex:0 0 auto}
+  .tm-info:active{background:#fff}
+  #ovCard .card{width:min(360px,92vw);display:grid;grid-template-columns:104px 1fr;gap:12px;text-align:left;align-items:start;
+    animation:pcIn .18s cubic-bezier(.2,.8,.3,1)}
+  @keyframes pcIn{from{opacity:0;transform:translateY(8px) scale(.96)}to{opacity:1;transform:none}}
+  @media (prefers-reduced-motion:reduce){#ovCard .card{animation:none}}
+  #pcFace{width:104px;height:124px;border-radius:12px;background:#0a1730;border:1px solid rgba(120,175,255,.25);display:block}
+  .pc-top{display:flex;align-items:baseline;gap:8px}
+  .pc-ovr{font:900 22px/1 system-ui,sans-serif;color:#ffd45e}
+  .pc-ovr i{font-style:normal;font:800 8px/1 system-ui,sans-serif;letter-spacing:1.4px;color:#9fbde8;margin-left:3px}
+  .pc-name{font:900 13px/1.1 system-ui,sans-serif;color:#fff;letter-spacing:.6px;margin-top:3px}
+  .pc-role{font:700 8.5px/1 system-ui,sans-serif;letter-spacing:1.6px;color:#8fb4e8;margin-top:3px}
+  .pc-attrs{display:grid;grid-template-columns:1fr 1fr;gap:3px 10px;margin-top:8px}
+  .pc-att{display:flex;align-items:center;gap:5px;font:700 8px/1 system-ui,sans-serif;color:#cfe3ff;letter-spacing:.7px}
+  .pc-att u{text-decoration:none;color:#7fa6d8;min-width:22px}
+  .pc-att b{color:#fff;font-size:9px;min-width:14px;text-align:right}
+  .pc-bar{flex:1;height:3px;border-radius:2px;background:rgba(120,175,255,.2);overflow:hidden}
+  .pc-bar s{display:block;height:100%;background:linear-gradient(90deg,#4f8fff,#ffd45e);text-decoration:none}
+  #pcClose{grid-column:1/-1;margin-top:4px}
   /* ---------- overlays ---------- */
   .overlay{position:absolute;inset:0;display:none;place-items:center;background:rgba(3,8,18,.72);
     backdrop-filter:blur(6px);pointer-events:auto;z-index:20}
@@ -1096,7 +1117,7 @@ body.so-mode #buttons,body.so-mode #stick,body.so-mode #stickzone,body.so-mode #
       <div class="ap-strip">
         <button class="ap-card soon" data-soon="TOURNAMENTS"><span class="ic">&#127942;</span><b>TOURNAMENTS</b><p>Cups and group stages</p></button>
         <button class="ap-card soon" data-soon="LEAGUES"><span class="ic">&#128202;</span><b>LEAGUES</b><p>Season table and fixtures</p></button>
-        <button class="ap-card soon" data-soon="TEAM MANAGEMENT"><span class="ic">&#128101;</span><b>TEAM MANAGEMENT</b><p>Formation, captain, subs</p></button>
+        <button class="ap-card" data-go="tm"><span class="ic">&#128101;</span><b>TEAM MANAGEMENT</b><p>Formation, captain, subs, player cards</p></button>
         <button class="ap-card soon" data-soon="STATISTICS"><span class="ic">&#128200;</span><b>STATISTICS</b><p>Record, goals, trophies</p></button>
       </div>
     </section>
@@ -1236,6 +1257,17 @@ body.so-mode #buttons,body.so-mode #stick,body.so-mode #stickzone,body.so-mode #
         </div>
       </div>
     </section>
+
+  <div class="overlay" id="ovCard"><div class="card">
+    <canvas id="pcFace" width="208" height="248"></canvas>
+    <div>
+      <div class="pc-top"><span class="pc-ovr"><b id="pcOvr">--</b><i>OVR</i></span></div>
+      <div class="pc-name" id="pcName">--</div>
+      <div class="pc-role" id="pcRole">--</div>
+      <div class="pc-attrs" id="pcAttrs"></div>
+    </div>
+    <button class="ap-btn" id="pcClose"><span>CLOSE</span></button>
+  </div></div>
 
     <div class="ap-toast" id="apToast"></div>
   <section class="ap-scr" id="scrComp">
