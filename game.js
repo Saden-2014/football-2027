@@ -7166,12 +7166,19 @@ const SIGN_NAMES = ['Rami', 'Hazem', 'Bilal', 'Anas', 'Marwan', 'Yehia', 'Amr', 
 const SIGN_ROLES = ['GK', 'DEF', 'DEF', 'MID', 'MID', 'ATT'];
 const NATS = ['EGY', 'BRA', 'ARG', 'POR', 'FRA', 'ESP', 'ENG', 'NGA', 'GHA', 'MAR', 'SEN', 'ITA', 'GER', 'NED', 'BEL', 'CRO', 'SRB', 'DEN', 'SWE', 'TUR'];
 function natOf(name) { return NATS[nameHash(name) % NATS.length]; }
+/* the card's metal follows the player's rating, not the pack he came out of:
+   the top band is gold, the middle band white, the bottom band bronze */
+function ovrTier(ovr) { return ovr >= 80 ? 'gold' : ovr >= 73 ? 'silver' : 'bronze'; }
 /* a shirt number that belongs to the player: 2 to 98, never 0, always the same */
 function shirtNo(name) { return 2 + (nameHash(name) % 97); }
 const SIGN_SURNAMES = ['Bakr', 'Fahmy', 'Nasser', 'Halim', 'Zaki', 'Sobhi', 'Mansour', 'Riad', 'Darwish', 'Farid',
   'Costa', 'Silva', 'Moro', 'Kovac', 'Petrov', 'Rossi', 'Duarte', 'Vega', 'Lind', 'Bakke'];
 
 function clubList() { if (!Array.isArray(APP.club)) APP.club = []; return APP.club; }
+/* test handle for the pack system: the same functions the screen calls */
+if (window.__fb) {
+  window.__fb.packs = { PACKS, signPool, roleRange, playerProfile, ovrTier, rollSigning, openPack };
+}
 
 /* one bag per pack, shuffled, so a pack is a squad and not three centre backs */
 function roleBag(n) {
@@ -7354,7 +7361,7 @@ function pkDraw() {
     }
     box.innerHTML =
       '<div class="pk-wrap">' +
-        '<div class="pk-tcard ' + s.pack.tier + '">' +
+        '<div class="pk-tcard ' + ovrTier(c.ovr) + '">' +
           '<div class="pk-shine"></div>' +
           '<canvas class="pk-face" width="208" height="216"></canvas>' +
           '<div class="pk-band"></div>' +
@@ -7420,6 +7427,8 @@ function pkSkip() {                    // a tap moves it on
 }
 
 function closePack() {
+  /* stop the reveal: a pack closed mid-sequence used to keep stepping in the background */
+  if (pkSeq) { clearTimeout(pkSeq.timer); pkSeq = null; }
   const ov = document.getElementById('ovPack');
   if (ov) ov.classList.remove('show');
   renderPacks();
