@@ -4924,8 +4924,8 @@ function updateCamera(dt) {
     const gk = TRAIN.keeper;
     const gx = -side(gk.team) * HL;
     const out = Math.sign(gk.pos.x - gx) || 1;        // the way he faces, off his line
-    const camT = _camT.set(gk.pos.x - out * 2.6, 3.5, gk.pos.z * 0.35);
-    const lookT = _camL.set(gk.pos.x + out * 20, 0.4, gk.pos.z * 0.2);
+    const camT = _camT.set(gk.pos.x - out * 10.5, 5.0, gk.pos.z * 0.2 + 0.3);
+    const lookT = _camL.set(gk.pos.x + out * 9, 0.4, gk.pos.z * 0.2);
     const kk = 1 - Math.pow(0.0016, dt);
     camPos.lerp(camT, kk); camLook.lerp(lookT, kk);
     camera.position.copy(camPos);
