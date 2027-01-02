@@ -1369,7 +1369,7 @@ function releaseStrike(p) {
 }
 
 /* ---- headers and volleys: the ball is in the air, so nobody owns it ---- */
-const AIR = { head: { contact: 0.09, end: 0.46 },
+const AIR = { head: { contact: 0.03, end: 0.46 },   // the head meets it at once: a header is a contact, not a swing
               volley: { contact: 0.19, end: 0.50 } };
 
 function airStrike(p, mul) {
@@ -5439,6 +5439,7 @@ function animate(now) {
   if (!match.paused) updateMatch(sdt);
   updateCamera(sdt);
   updateHud(dt);
+  trainingWatch(dt);
   const t1 = performance.now();
   renderer.render(scene, camera);
   const t2 = performance.now();
@@ -5682,7 +5683,7 @@ window.__fb = {
   get controlled() { return controlled; },
   get so() { return match.so; }, soKick: (team, aim, power) => soKick(team, aim, power), get soState() { return match.so; },
   startShootout, startExtraTime, doFullTime, get etHalf() { return ET_HALF(); }, get halfSeconds() { return HALF_SECONDS; },
-  get APP() { return APP; },
+  get APP() { return APP; }, startTraining, stopTraining, get TRAIN() { return TRAIN; }, trainSetup, trainingWatch,
   get slots() { return SLOTS; }, newSlot, switchSlot, exportSlot, importSlotFile, renderSaves,
   get info() { return renderer.info.render; },
   skipGoalSequence, get netHit() { return netHit; },
@@ -5805,7 +5806,8 @@ const SLOTS_KEY = 'fb2027.slots.v1';
 
 function appSnapshot() {
   return { home: APP.home, away: APP.away, mode: APP.mode, setup: APP.setup, lastResult: APP.lastResult,
-    comps: APP.comps, activeComp: APP.activeComp, squad: APP.squad, trophies: APP.trophies, coins: APP.coins };
+    comps: APP.comps, activeComp: APP.activeComp, squad: APP.squad, trophies: APP.trophies, coins: APP.coins,
+    training: APP.training };
 }
 function freshSnapshot() {
   return { home: 'alex', away: 'nile', mode: 'quick', setup: Object.assign({}, APP.setup),
@@ -5846,6 +5848,7 @@ function applySlotData(s) {
   APP.activeComp = s.activeComp || null;
   APP.squad = s.squad || null;
   APP.coins = typeof s.coins === 'number' ? s.coins : (APP.coins || 500);
+  APP.training = s.training || APP.training || null;
   APP.trophies = s.trophies;
 }
 
@@ -5880,7 +5883,7 @@ const DIFF_ORDER = ['beginner', 'amateur', 'pro', 'world'];
 const $ = (id) => document.getElementById(id);
 const ovAppEl = $('ovApp');
 APP.comps = APP.comps || {};
-const SCREENS = { menu: $('scrMenu'), modes: $('scrModes'), teams: $('scrTeams'), setup: $('scrSetup'), preview: $('scrPreview'), soon: $('scrSoon'), trophy: $('scrTrophy'), tm: $('scrTm'), stats: $('scrStats'), saves: $('scrSaves') };
+const SCREENS = { menu: $('scrMenu'), modes: $('scrModes'), teams: $('scrTeams'), setup: $('scrSetup'), preview: $('scrPreview'), soon: $('scrSoon'), trophy: $('scrTrophy'), tm: $('scrTm'), stats: $('scrStats'), saves: $('scrSaves'), training: $('scrTraining') };
 let appScreen = 'menu';
 
 function toast(msg) {
@@ -5905,6 +5908,7 @@ function showScreen(name) {
   if (name === 'preview') renderPreview();
   if (name === 'trophy') renderTrophy();
   if (name === 'tm') renderTeamMgmt();
+  if (name === 'training') renderTraining();
   if (name === 'stats') renderStats();
   if (name === 'saves') renderSaves();
 }
@@ -5915,6 +5919,7 @@ function openApp() {
 /* one door into the shell: the 3D match HUD always goes away with it, or its badges
    and hints ghost through the panel on the way back from a match */
 function enterApp(screen) {
+  stopTraining();
   /* coming back to the shell leaves training behind: the next match is a normal one */
   if (APP.mode === 'training') { APP.mode = 'quick'; saveApp(); }
   ovAppEl.classList.add('show');
@@ -7058,6 +7063,161 @@ function closePlayerCard() {
   if (ov) ov.addEventListener('pointerdown', (e) => { if (e.target === ov) closePlayerCard(); });
 })();
 
+
+/* ---------------------------------------------------------
+   TRAINING CENTER
+   ---------------------------------------------------------
+   Fourteen drills, run on the match engine itself: the same shooting, the same
+   keeper, the same ball physics and the same set-piece code the match uses. A
+   drill only sets up the situation and counts what comes of it; nothing here
+   invents a mechanic. Scores are kept per drill in the save slot.
+   Batch one is live: penalties, free kicks, corners. The rest are listed and
+   marked, not faked. */
+const TRAIN_DRILLS = [
+  { id: 'penalty',  name: 'PENALTY TRAINING', ic: '\u26BD', desc: 'Spot kicks against the keeper', live: true },
+  { id: 'freekick', name: 'FREE KICK TRAINING', ic: '\uD83C\uDFAF', desc: 'Beat the wall and the keeper', live: true },
+  { id: 'corner',   name: 'CORNER TRAINING', ic: '\uD83D\uDEA9', desc: 'Deliver and finish from corners', live: true },
+  { id: 'fouls',    name: 'FOULS & SET PIECES', ic: '\u26A0', desc: 'Dead-ball situations', live: false },
+  { id: 'passing',  name: 'PASSING TRAINING', ic: '\u2194', desc: 'Weight and accuracy', live: false },
+  { id: 'shooting', name: 'SHOOTING TRAINING', ic: '\uD83E\uDD45', desc: 'Finishing from range', live: false },
+  { id: 'dribbling',name: 'DRIBBLING TRAINING', ic: '\uD83D\uDC63', desc: 'Close control in space', live: false },
+  { id: 'defending',name: 'DEFENDING TRAINING', ic: '\uD83D\uDEE1', desc: 'Tackling and positioning', live: false },
+  { id: 'keeper',   name: 'GOALKEEPER TRAINING', ic: '\uD83E\uDD4C', desc: 'Saves and handling', live: false },
+  { id: 'crossing', name: 'CROSSING TRAINING', ic: '\u27A1', desc: 'Deliver into the box', live: false },
+  { id: 'touch',    name: 'FIRST TOUCH TRAINING', ic: '\u2728', desc: 'Control the ball dead', live: false },
+  { id: 'skills',   name: 'SKILL MOVES TRAINING', ic: '\uD83C\uDF00', desc: 'The seven skills, on the clock', live: false },
+  { id: 'onevone',  name: '1v1 TRAINING', ic: '\u2694', desc: 'Beat your man', live: false },
+  { id: 'tactics',  name: 'TACTICAL TRAINING', ic: '\uD83D\uDCCB', desc: 'Shape and movement', live: false }
+];
+const TRAIN_DIFFS = [['beginner', 'EASY'], ['pro', 'PRO'], ['world', 'HARD']];
+const TRAIN = { on: false, kind: null, diff: 'pro', shots: 0, goals: 0, wait: 0, last: '', refScore: 0, refAway: 0, t: 0 };
+trainReady = true;
+
+function trainStore() {
+  if (!APP.training) APP.training = {};
+  for (const d of TRAIN_DRILLS) if (!APP.training[d.id]) APP.training[d.id] = { best: 0, goals: 0, shots: 0, diff: 'pro' };
+  return APP.training;
+}
+
+function renderTraining() {
+  const grid = document.getElementById('trGrid');
+  if (!grid) return;
+  const store = trainStore();
+  grid.innerHTML = TRAIN_DRILLS.map(d => {
+    const st = store[d.id];
+    const pct = st.shots ? Math.round(st.goals / st.shots * 100) : 0;
+    return '<div class="tr-card' + (d.live ? '' : ' soon') + '" data-drill="' + d.id + '">' +
+      (st.best ? '<span class="tr-badge">BEST ' + st.best + '</span>' : '') +
+      '<span class="tr-ic">' + d.ic + '</span>' +
+      '<b>' + d.name + '</b><p>' + (d.live ? d.desc : 'coming next') + '</p>' +
+      (d.live ? '<div class="tr-diff">' + TRAIN_DIFFS.map(k =>
+        '<span class="' + (st.diff === k[0] ? 'on' : '') + '" data-trdiff="' + d.id + ':' + k[0] + '">' + k[1] + '</span>').join('') + '</div>' +
+        '<div class="tr-bar"><s style="width:' + pct + '%"></s></div>' : '') +
+      '</div>';
+  }).join('');
+  const bestEl = document.getElementById('trBest');
+  if (bestEl) bestEl.textContent = String(Math.max(0, ...TRAIN_DRILLS.map(d => store[d.id].best || 0)));
+  grid.querySelectorAll('[data-trdiff]').forEach(el => el.onclick = (ev) => {
+    ev.stopPropagation();
+    const [id, key] = el.dataset.trdiff.split(':');
+    trainStore()[id].diff = key;
+    uiClick(); saveApp(); renderTraining();
+  });
+  grid.querySelectorAll('[data-drill]').forEach(el => el.onclick = () => {
+    const d = TRAIN_DRILLS.find(x => x.id === el.dataset.drill);
+    if (!d || !d.live) { toast('Coming in the next batch'); return; }
+    uiClick(); startTraining(d.id);
+  });
+}
+
+/* the situation each drill sets up, all of it through the match's own code */
+function trainSetup() {
+  const kind = TRAIN.kind;
+  match.training = true;
+  match.phase = 'play';
+  match.started = true;
+  match.paused = false;
+  match.celebrating = false;
+  match.restartTimer = 0;
+  match.replayDelay = 0; match.replayClip = null;
+  if (replay) { replay = null; ringMesh.visible = true; replayBadge(false); }
+  for (const p of players) { p.air = null; p.strike = null; p.down = 0; p.off = false; p.stamina = 1; }
+  const gx = HL;
+  if (kind === 'penalty') {
+    awardPenalty(1, gx);
+  } else if (kind === 'freekick') {
+    const x = gx - 26 - Math.random() * 6, z = (Math.random() - 0.5) * 14;
+    beginRestart('freekick', 1, x, z);
+    placeWall(-1, new THREE.Vector3(gx, 0, 0), new THREE.Vector3(x, 0, z));
+  } else {
+    beginRestart('corner', 1, gx, Math.random() < 0.5 ? HW : -HW);
+  }
+  TRAIN.refScore = match.scoreHome;
+  TRAIN.t = 0;
+  const hud = document.getElementById('trHud');
+  const nm = document.getElementById('trHudName');
+  if (nm) nm.textContent = (TRAIN_DRILLS.find(d => d.id === kind) || {}).name || 'TRAINING';
+  if (hud) hud.classList.add('show');
+  trainHud();
+}
+
+function trainHud() {
+  const g = document.getElementById('trHudGoals'), sh = document.getElementById('trHudShots'), last = document.getElementById('trHudLast');
+  if (g) g.textContent = TRAIN.goals;
+  if (sh) sh.textContent = TRAIN.shots;
+  if (last) last.textContent = TRAIN.last || '--';
+}
+
+function startTraining(kind) {
+  const st = trainStore()[kind];
+  APP.setup.diff = st.diff || 'pro';
+  applyDifficulty();
+  TRAIN.on = true; TRAIN.kind = kind; TRAIN.shots = 0; TRAIN.goals = 0; TRAIN.wait = 0; TRAIN.last = '';
+  startFromApp();
+  match.training = true;
+  trainSetup();
+  showBanner((TRAIN_DRILLS.find(d => d.id === kind) || {}).name || 'TRAINING', 'take as many as you like');
+}
+
+function trainRecord(result) {
+  TRAIN.shots++;
+  if (result === 'GOAL') TRAIN.goals++;
+  TRAIN.last = result;
+  const st = trainStore()[TRAIN.kind];
+  st.shots = (st.shots || 0) + 1;
+  if (result === 'GOAL') st.goals = (st.goals || 0) + 1;
+  if (TRAIN.goals > (st.best || 0)) st.best = TRAIN.goals;
+  saveApp(); trainHud();
+  TRAIN.wait = 1.6;              // a moment to see the result, then the next ball
+}
+
+/* the drill watches what the match did and starts the next attempt */
+function trainingWatch(dt) {
+  if (!TRAIN.on || !match.training) return;
+  if (TRAIN.wait > 0) {
+    TRAIN.wait -= dt;
+    if (TRAIN.wait <= 0) { TRAIN.last = ''; trainSetup(); }
+    return;
+  }
+  TRAIN.t += dt;
+  if (match.scoreHome > TRAIN.refScore) { trainRecord('GOAL'); return; }
+  const gk = players.find(p => p.team === -1 && p.role === 'GK');
+  const held = ball.owner && ball.owner.role === 'GK';
+  const out = Math.abs(ball.pos.x) > HL + 0.5 || Math.abs(ball.pos.z) > HW + 0.5;
+  const still = !ball.owner && Math.hypot(ball.vel.x, ball.vel.z) < 1.2 && ball.pos.y < 0.5 && TRAIN.t > 2.5;
+  if (held) { trainRecord('SAVED'); return; }
+  if (out || still) { trainRecord('MISS'); return; }
+  if (TRAIN.t > 14) { trainRecord('MISS'); return; }
+}
+
+var trainReady = false;   // var, so it is readable during module load before TRAIN exists
+function stopTraining() {
+  if (!trainReady) return;
+  TRAIN.on = false;
+  const hud = document.getElementById('trHud');
+  if (hud) hud.classList.remove('show');
+}
+
 function renderTeamMgmt() {
   renderCoins();
   const sq = squadNow();
@@ -7072,8 +7232,10 @@ function renderTeamMgmt() {
       '<i>' + s.role + '</i><span class="cap' + (sq.captain === i ? ' on' : '') + '" data-cap="' + i + '">C</span>' +
       '<span class="tm-info" data-info="' + i + '" title="Player card">i</span></div>';
   }).join('');
+  const BROLE = ['MID', 'ATT', 'DEF', 'MID', 'DEF'];
   bench.innerHTML = sq.bench.map((n, i) =>
-    '<div class="tm-row" data-sub="' + i + '"><b>SUB</b>' + n +
+    '<div class="tm-row" data-sub="' + i + '"><b>' + (12 + i) + '</b>' + n +
+    '<i>' + BROLE[i % BROLE.length] + '</i>' +
     '<span class="tm-info" data-info="b' + i + '" title="Player card">i</span></div>').join('');
   const hint = $('tmHint'), capNote = $('tmCapNote');
   if (hint) hint.textContent = tmPick >= 0
