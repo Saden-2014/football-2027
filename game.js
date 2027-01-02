@@ -384,6 +384,7 @@ function makeScreenTexture() {
 
 const crowdTex = makeCrowdTexture();
 var ledRingRef = null;   // var: the stadium is built before a let here would be initialised
+var trainLaunching = false;   // set while a drill is being launched, before the training flag
 const ledTex = makeLedTexture('DAHDOHY   \u2022   PREP 2027   \u2022   FOOTBALL 2027');
 const bannerTex = makeBannerTexture();
 const screenTex = makeScreenTexture();
@@ -3547,7 +3548,7 @@ function buildTeamPickers() {
 function showHint(text, ms) { elHint.textContent = text; elHint.classList.add('show'); hintTimer = (ms || 1500) / 1000; }
 function showBanner(text, sub, force) {
   /* a drill is not a match: no GOAL, no OFFSIDE, no free-kick banner inside training */
-  if (match.training && !force) return;
+  if ((match.training || trainLaunching) && !force) return;
   /* a header is often headed straight at the keeper, and his save banner used to
      wipe the header banner in the same frame: let the header be seen first */
   if (elBannerMain.textContent === 'HEADER!' && bannerTimer > 1.2 && text !== 'HEADER!') return;
@@ -5468,7 +5469,9 @@ function animate(now) {
   updateCamera(sdt);
   updateHud(dt);
   trainingWatch(dt);
-  if (ledRingRef) ledRingRef.visible = !!(match.paused || app.screen !== 'match');
+  /* the LED ring is the club's branding round the pitch: it stays lit in play, in a
+     drill and on the menus, which is what he asked for */
+  if (ledRingRef) ledRingRef.visible = true;
   const t1 = performance.now();
   renderer.render(scene, camera);
   const t2 = performance.now();
@@ -7201,6 +7204,7 @@ function trainSetup() {
     TRAIN.mates = mates.slice(0, 2);
     TRAIN.boxSpots = [new THREE.Vector3(HL - 9, 0, 0), new THREE.Vector3(HL - 12, 0, -7)];
     TRAIN.kicked = false;
+    TRAIN.air = 0;
   } else if (kind === 'defending') {
     /* one man running at you with the ball, nobody else near: win it off him */
     const p = controlled;
@@ -7275,8 +7279,11 @@ function trainSetup() {
   } else {
     beginRestart('corner', 1, gx, Math.random() < 0.5 ? HW : -HW);
   }
-  TRAIN.refScore = match.scoreHome;
-  TRAIN.refAway = match.scoreAway;
+  /* a drill is its own game: the scoreboard starts at nil, it was carrying the
+     last drill's score across */
+  match.scoreHome = 0; match.scoreAway = 0;
+  TRAIN.refScore = 0;
+  TRAIN.refAway = 0;
   TRAIN.t = 0;
   const hud = document.getElementById('tcnHud');
   const nm = document.getElementById('tcnHudName');
@@ -7302,9 +7309,12 @@ function startTraining(kind) {
   APP.setup.diff = st.diff || 'pro';
   applyDifficulty();
   TRAIN.on = true; TRAIN.kind = kind; TRAIN.shots = 0; TRAIN.goals = 0; TRAIN.wait = 0; TRAIN.last = '';
-  match.training = true;          // before the kick off, or KICK OFF banners inside the drill
+  trainLaunching = true;          // the start path raises KICK OFF before it sets the flag
+  match.training = true;
   startFromApp();
   match.training = true;
+  elBanner.classList.remove('show'); bannerTimer = 0;
+  trainLaunching = false;         // from here the training flag alone guards the banners
   trainSetup();
   /* no big banner in a drill: the HUD row already carries the drill name, and a
      banner at 568x320 sat right on top of that row */
@@ -7338,14 +7348,16 @@ function trainingWatch(dt) {
     /* a goal restarts the match and the engine hands control to an outfielder:
        in this drill it always goes back to the keeper */
     if (TRAIN.keeper && controlled !== TRAIN.keeper) setControlled(TRAIN.keeper);
-    /* hands off means hands off: nothing moves him but the pad */
-    if (TRAIN.keeper && !anyInput()) { TRAIN.keeper.vel.set(0, 0, 0); }
+    /* hands off means hands off: the AI is muted above, and his own velocity is left
+       alone so the pad can actually drive him at a player's pace */
     /* the strike animation releases the ball a moment later, so the aim is applied
        when the ball actually leaves his foot, not when the button was pressed */
     if (TRAIN.fired && !TRAIN.aimed && !ball.owner && Math.hypot(ball.vel.x, ball.vel.z) > 4) {
       const gx2 = -HL, tz2 = (Math.random() < 0.5 ? -1 : 1) * (GOAL_W / 2 - 0.75);
       const dx2 = gx2 - ball.pos.x, dz2 = tz2 - ball.pos.z, dd2 = Math.hypot(dx2, dz2) || 1;
-      const sp2 = Math.hypot(ball.vel.x, ball.vel.z) || 24;
+      /* a training pace, not a match pace: at full power the ball crossed the whole
+         box in six tenths of a second and no keeper could ever reach a corner */
+      const sp2 = Math.min(15, (Math.hypot(ball.vel.x, ball.vel.z) || 24) * 0.6);
       ball.vel.x = dx2 / dd2 * sp2; ball.vel.z = dz2 / dd2 * sp2;
       TRAIN.aimed = true;
     }
@@ -7403,7 +7415,10 @@ function trainingWatch(dt) {
     if (!ball.owner && TRAIN.t > 0.6) TRAIN.kicked = true;
     if (ball.owner && ball.owner.team === -1) { trainRecord('MISS'); return; }
     if (Math.abs(ball.pos.x) > HL + 0.6 || Math.abs(ball.pos.z) > HW + 0.6) { trainRecord('MISS'); return; }
-    if (TRAIN.kicked && TRAIN.t > 6) { trainRecord('MISS'); return; }
+    /* the attempt clock stops the moment he strikes it: a cross needs its flight
+       time inside the attempt, and the old fixed window cut good balls off in the air */
+    if (TRAIN.kicked && !ball.owner && Math.hypot(ball.vel.x, ball.vel.z) > 3) TRAIN.air += dt;
+    if (TRAIN.kicked && TRAIN.air > 6) { TRAIN.why = 'flightTimeout'; trainRecord('MISS'); return; }
     return;
   }
   if (TRAIN.kind === 'defending') {
