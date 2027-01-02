@@ -290,6 +290,10 @@
   .pk-chip b{display:block;color:#ffd45e;font-size:11px}
   #ovPack{place-items:center;z-index:70}   /* above the app screens, which paint after it */
   #ovPack .pk-stage{display:flex;flex-direction:column;align-items:center;gap:12px}
+  /* a real tap target: it was reported as a 0x0 box, so it gets its own size and layer */
+  #ovPack .pk-actions{display:flex;justify-content:center;width:100%;position:relative;z-index:5;padding:2px 0}
+  #ovPack #pkCollect{min-width:150px;min-height:40px;padding:9px 22px;touch-action:manipulation;
+    display:inline-flex;align-items:center;justify-content:center;pointer-events:auto}
   #ovPack .pk-title{font:900 13px system-ui,sans-serif;letter-spacing:4px;color:#bfd8ff}
   #ovPack .pk-cards{display:flex;gap:12px}
   .pk-rc{width:108px;height:148px;border-radius:12px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;
@@ -1484,6 +1488,6 @@ body.so-mode #buttons,body.so-mode #stick,body.so-mode #stickzone,body.so-mode #
     </main>
 </div>
 
-<script type="module" src="./game.js?v=59"></script>
+<script type="module" src="./game.js?v=60"></script>
 </body>
 </html>

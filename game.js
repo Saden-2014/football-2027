@@ -7416,7 +7416,12 @@ function closePack() {
 }
 (function wirePacks() {
   const b = document.getElementById('pkCollect');
-  if (b) b.onclick = closePack;
+  if (b) {
+    b.onclick = closePack;
+    /* a touch fires pointerdown before any click: collect there too, so the button is a
+       real tap target and not only a click target */
+    b.addEventListener('pointerdown', (e) => { e.stopPropagation(); closePack(); });
+  }
   const ov = document.getElementById('ovPack');
   if (ov) ov.addEventListener('pointerdown', (e) => {
     if (e.target === ov) closePack();
