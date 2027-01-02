@@ -5527,6 +5527,7 @@ function startIntro() {
 function startMatch() {
   /* a fresh match is never a training match unless the caller says so */
   match.training = false;
+  match.paidOut = false;          // a fresh match can pay again
   close(ovIntro);
   setHud(true);
   app.screen = 'match';
@@ -5774,6 +5775,9 @@ function matchCoins(home, away) {
 }
 
 function awardCoins() {
+  /* paid once per match: full time must never be able to pay twice */
+  if (match.paidOut) return 0;
+  match.paidOut = true;
   const gained = matchCoins(match.scoreHome, match.scoreAway);
   APP.coins = (APP.coins || 0) + gained;
   saveApp();
@@ -5847,6 +5851,7 @@ function applySlotData(s) {
 
 loadSlots();
 applySlotData(currentSlot() && currentSlot().data);
+renderCoins();          // the slot carries the balance: paint it after the load, not before
 
 function saveApp() {
   const data = appSnapshot();
@@ -7298,7 +7303,7 @@ function doFullTime() {
     line = d === 0 ? 'A draw.' : (d > 0 ? teamName(1) + ' win.' : teamName(-1) + ' win.');
   }
   const fl = document.getElementById('fullLine');
-  if (fl) fl.textContent = line + '  +' + coinsWon + ' coins';
+  if (fl) fl.textContent = line + (coinsWon > 0 ? '  +' + coinsWon + ' coins' : '');
   document.getElementById('ovFull').classList.add('show');
   const bh = document.getElementById('btnHighlights');
   if (bh) bh.style.display = match.clips.length ? '' : 'none';
