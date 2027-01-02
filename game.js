@@ -7325,7 +7325,10 @@ function openPack(id) {
   pkSeq = { list: pulled, pack: p, i: 0, step: 0, timer: null };
   const collect = document.getElementById('pkCollect');
   if (collect) collect.style.display = 'none';
-  pkStep();
+  const cardsBox = document.getElementById('pkCards');
+  if (cardsBox) { cardsBox.innerHTML = ''; cardsBox.dataset.for = ''; }
+  /* the quiet beat: nothing on screen, then it hits */
+  pkSeq.timer = setTimeout(pkStep, 950);
 }
 
 let pkSeq = null;
@@ -7339,15 +7342,15 @@ function pkDraw() {
     /* the card slams down and light and smoke burst from where it hits */
     /* dust kicked up where the card lands: it scatters outward, drifts up and settles */
     let puffs = '';
-    const N = 12;
+    const N = 34;
     for (let i = 0; i < N; i++) {
       const side = i % 2 ? 1 : -1;
-      const spread = 14 + Math.random() * 46;
+      const spread = 8 + Math.pow(Math.random(), 0.55) * 150;     // wider, and a few thrown far
       const x = side * spread;
-      const y = -6 - Math.random() * 34;
-      const sc = 0.7 + Math.random() * 1.1;
+      const y = 2 - Math.random() * 66;                           // kicks up, then drifts down
+      const sc = 0.5 + Math.random() * 1.5;
       puffs += '<u style="--x:' + x.toFixed(0) + 'px;--y:' + y.toFixed(0) + 'px;--s:' + sc.toFixed(2) +
-        ';--d:' + (i * 0.022).toFixed(2) + 's"></u>';
+        ';--d:' + (Math.random() * 0.2).toFixed(2) + 's"></u>';
     }
     box.innerHTML =
       '<div class="pk-wrap">' +
@@ -7365,6 +7368,15 @@ function pkDraw() {
   }
   const card = box.querySelector('.pk-tcard');
   card.classList.add('landed');
+  if (s.step === 0) {
+    const stage = document.querySelector('#ovPack .pk-stage');
+    if (stage) {
+      stage.classList.remove('pk-shake');
+      void stage.offsetWidth;                        // restart the animation
+      setTimeout(() => stage.classList.add('pk-shake'), 300);
+      setTimeout(() => stage.classList.remove('pk-shake'), 700);
+    }
+  }
   if (s.step >= 1) {
     const cv = card.querySelector('.pk-face');
     if (cv && !cv.dataset.drawn) {
@@ -7392,12 +7404,12 @@ function pkStep() {
     if (s.step < 5) { s.step++; pkStep(); return; }
     if (s.i + 1 < s.list.length) {
       s.i++; s.step = 0;
-      s.timer = setTimeout(pkStep, 420);
+      s.timer = setTimeout(pkStep, 700);
     } else {
       const b = document.getElementById('pkCollect');
       if (b) b.style.display = '';
     }
-  }, s.step === 5 ? 700 : 520);
+  }, s.step === 5 ? 1100 : 700);
 }
 
 function pkSkip() {                    // a tap moves it on
