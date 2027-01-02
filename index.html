@@ -261,6 +261,13 @@
     border:1px solid rgba(120,175,255,.35);font:800 10px/1 system-ui,sans-serif;letter-spacing:1px;color:#dbe9ff;z-index:14}
   #tcnHud.show{display:flex}
   #tcnHud b{color:#ffd45e;font-size:12px}
+  #tcnHud{white-space:nowrap}
+  /* a small phone: the drill name would push the row under the energy card */
+  @media (max-height:430px) and (max-width:640px){
+    #tcnHud{gap:7px;padding:4px 8px;font-size:9px;letter-spacing:.5px}
+    #tcnHudName{display:none}
+    #tcnHud b{font-size:11px}
+  }
   /* ---------- player card ---------- */
   .tm-info{margin-left:4px;width:14px;height:14px;border-radius:50%;display:grid;place-items:center;
     font:700 8px/1 system-ui,sans-serif;color:#0b1b34;background:#8fb4e8;flex:0 0 auto}

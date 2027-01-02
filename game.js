@@ -383,6 +383,7 @@ function makeScreenTexture() {
 }
 
 const crowdTex = makeCrowdTexture();
+var ledRingRef = null;   // var: the stadium is built before a let here would be initialised
 const ledTex = makeLedTexture('DAHDOHY   \u2022   PREP 2027   \u2022   FOOTBALL 2027');
 const bannerTex = makeBannerTexture();
 const screenTex = makeScreenTexture();
@@ -440,6 +441,7 @@ function buildBowl() {
   const darkMat = new THREE.MeshLambertMaterial({ color: 0x0c1a2e, side: THREE.DoubleSide });
   const roofMat = new THREE.MeshLambertMaterial({ color: 0x0a1526, side: THREE.DoubleSide });
   const ledMat = new THREE.MeshBasicMaterial({ map: ledTex, side: THREE.DoubleSide });
+  /* the boards are a menu and pause-screen thing: dark during play and in drills */
 
   const base = ring(a0, b0, 0);
   const frontTop = ring(a0, b0, 3.0);
@@ -453,7 +455,8 @@ function buildBowl() {
   scene.add(new THREE.Mesh(strip(base, frontTop, 12, 0, 1), darkMat));          // front wall
   scene.add(new THREE.Mesh(strip(seatTop, backTop, 12, 0, 1), darkMat));        // back wall
   scene.add(new THREE.Mesh(strip(backTop, roofIn, 12, 0, 1), roofMat));         // roof
-  scene.add(new THREE.Mesh(strip(ledLow, ledHigh, 16, 0, 1), ledMat));          // LED ring
+  ledRingRef = new THREE.Mesh(strip(ledLow, ledHigh, 16, 0, 1), ledMat);        // LED ring
+  scene.add(ledRingRef);
 
   /* a second, set back tier so the bowl has some depth */
   const tier2In = ring(a0 + 14, b0 + 14, 29.4);
@@ -3539,7 +3542,9 @@ function buildTeamPickers() {
   }
 }
 function showHint(text, ms) { elHint.textContent = text; elHint.classList.add('show'); hintTimer = (ms || 1500) / 1000; }
-function showBanner(text, sub) {
+function showBanner(text, sub, force) {
+  /* a drill is not a match: no GOAL, no OFFSIDE, no free-kick banner inside training */
+  if (match.training && !force) return;
   /* a header is often headed straight at the keeper, and his save banner used to
      wipe the header banner in the same frame: let the header be seen first */
   if (elBannerMain.textContent === 'HEADER!' && bannerTimer > 1.2 && text !== 'HEADER!') return;
@@ -5440,6 +5445,7 @@ function animate(now) {
   updateCamera(sdt);
   updateHud(dt);
   trainingWatch(dt);
+  if (ledRingRef) ledRingRef.visible = !!(match.paused || app.screen !== 'match');
   const t1 = performance.now();
   renderer.render(scene, camera);
   const t2 = performance.now();
@@ -7083,7 +7089,7 @@ const TRAIN_DRILLS = [
   { id: 'dribbling',name: 'DRIBBLING TRAINING', ic: '\uD83D\uDC63', desc: 'Carry it past two men', live: true },
   { id: 'defending',name: 'DEFENDING TRAINING', ic: '\uD83D\uDEE1', desc: 'Win it off the man running at you', live: true },
   { id: 'keeper',   name: 'GOALKEEPER TRAINING', ic: '\uD83E\uDD4C', desc: 'Stop shots on your goal', live: true },
-  { id: 'crossing', name: 'CROSSING TRAINING', ic: '\u27A1', desc: 'Deliver into the box', live: false },
+  { id: 'crossing', name: 'CROSSING TRAINING', ic: '\u27A1', desc: 'Put it on a head in the box', live: true },
   { id: 'touch',    name: 'FIRST TOUCH TRAINING', ic: '\u2728', desc: 'Control the ball dead', live: false },
   { id: 'skills',   name: 'SKILL MOVES TRAINING', ic: '\uD83C\uDF00', desc: 'The seven skills, on the clock', live: false },
   { id: 'onevone',  name: '1v1 TRAINING', ic: '\u2694', desc: 'Beat your man', live: false },
@@ -7153,6 +7159,22 @@ function trainSetup() {
     const x = gx - 26 - Math.random() * 6, z = (Math.random() - 0.5) * 14;
     beginRestart('freekick', 1, x, z);
     placeWall(-1, new THREE.Vector3(gx, 0, 0), new THREE.Vector3(x, 0, z));
+  } else if (kind === 'crossing') {
+    /* wide with the ball, two men in the box: the drill is the delivery */
+    const p = controlled;
+    const mates = players.filter(q => q.team === 1 && q.role !== 'GK' && q !== p);
+    for (const q of players) {
+      if (q === p || q === mates[0] || q === mates[1]) continue;
+      q.pos.set(q.team === 1 ? -34 : -20, 0, (Math.random() - 0.5) * 30);
+    }
+    p.pos.set(HL - 7, 0, HW - 4); p.vel.set(0, 0, 0);
+    if (mates[0]) { mates[0].pos.set(HL - 9, 0, 0); mates[0].vel.set(0, 0, 0); }
+    if (mates[1]) { mates[1].pos.set(HL - 12, 0, -7); mates[1].vel.set(0, 0, 0); }
+    const gk2 = players.find(q => q.team === -1 && q.role === 'GK');
+    if (gk2) { gk2.pos.set(HL - 1.4, 0, 0); gk2.vel.set(0, 0, 0); }
+    giveBall(p);
+    TRAIN.target = mates[0] || null;
+    TRAIN.kicked = false;
   } else if (kind === 'defending') {
     /* one man running at you with the ball, nobody else near: win it off him */
     const p = controlled;
@@ -7189,8 +7211,16 @@ function trainSetup() {
   } else if (kind === 'shooting') {
     /* a shooting position with the keeper where he lives, not a set piece */
     for (const q of players) {
-      if (q.team === 1 && q !== controlled && q.role !== 'GK') q.pos.set(-24 - Math.random() * 10, 0, (Math.random() - 0.5) * 30);
+      if (q.team === 1) {
+        if (q !== controlled && q.role !== 'GK') q.pos.set(-24 - Math.random() * 10, 0, (Math.random() - 0.5) * 30);
+      } else if (q.role !== 'GK') {
+        /* nobody within a pitch-length of the shooter: the drill is the strike */
+        q.pos.set(-30 - Math.random() * 10, 0, (Math.random() - 0.5) * 24);
+      }
+      q.vel.set(0, 0, 0);
     }
+    const sk = players.find(q => q.team === -1 && q.role === 'GK');
+    if (sk) { sk.pos.set(HL - 1.4, 0, 0); sk.vel.set(0, 0, 0); }
     controlled.pos.set(26 + Math.random() * 8, 0, (Math.random() - 0.5) * 8);
     controlled.vel.set(0, 0, 0);
     giveBall(controlled);
@@ -7218,7 +7248,7 @@ function trainSetup() {
   const nm = document.getElementById('tcnHudName');
   const gl = document.getElementById('tcnHudGoalLbl');
   if (gl) gl.textContent = kind === 'passing' ? 'COMPLETED' : kind === 'dribbling' ? 'PAST THEM'
-    : kind === 'defending' ? 'WON' : kind === 'keeper' ? 'SAVES' : 'GOALS';
+    : kind === 'defending' ? 'WON' : kind === 'keeper' ? 'SAVES' : kind === 'crossing' ? 'DELIVERED' : 'GOALS';
   if (nm) nm.textContent = (TRAIN_DRILLS.find(d => d.id === kind) || {}).name || 'TRAINING';
   if (hud) hud.classList.add('show');
   trainHud();
@@ -7239,14 +7269,17 @@ function startTraining(kind) {
   startFromApp();
   match.training = true;
   trainSetup();
-  showBanner((TRAIN_DRILLS.find(d => d.id === kind) || {}).name || 'TRAINING', 'take as many as you like');
+  /* no big banner in a drill: the HUD row already carries the drill name, and a
+     banner at 568x320 sat right on top of that row */
 }
 
+const TRAIN_OK = { keeper: 'SAVED', passing: 'COMPLETE', dribbling: 'PAST', defending: 'WON', crossing: 'DELIVERED' };
 function trainRecord(result) {
   const okResult = TRAIN.kind === 'keeper' ? 'SAVED' : 'GOAL';
+  const ok = result === okResult;
   TRAIN.shots++;
-  if (result === okResult) TRAIN.goals++;
-  TRAIN.last = result;
+  if (ok) TRAIN.goals++;
+  TRAIN.last = ok ? (TRAIN_OK[TRAIN.kind] || 'GOAL') : result;
   const st = trainStore()[TRAIN.kind];
   st.shots = (st.shots || 0) + 1;
   if (result === okResult) st.goals = (st.goals || 0) + 1;
@@ -7278,6 +7311,16 @@ function trainingWatch(dt) {
     if (Math.abs(ball.pos.x) > HL + 0.6 || Math.abs(ball.pos.z) > HW + 0.6) { trainRecord('SAVED'); return; }  // wide of the goal
     if (ball.owner && ball.owner.team === -1 && TRAIN.t > 2.5) { trainRecord('MISS'); return; }
     if (TRAIN.t > 9) { trainRecord('MISS'); return; }
+    return;
+  }
+  if (TRAIN.kind === 'crossing') {
+    /* the ball has to reach a man in the box: his feet or his head, both count */
+    const boxMan = ball.owner && ball.owner.team === 1 && ball.owner !== controlled && Math.abs(ball.owner.pos.x) > HL * 0.6;
+    if (boxMan) { trainRecord('GOAL'); return; }
+    if (!ball.owner && TRAIN.t > 0.6) TRAIN.kicked = true;
+    if (ball.owner && ball.owner.team === -1) { trainRecord('MISS'); return; }
+    if (Math.abs(ball.pos.x) > HL + 0.6 || Math.abs(ball.pos.z) > HW + 0.6) { trainRecord('MISS'); return; }
+    if (TRAIN.kicked && TRAIN.t > 6) { trainRecord('MISS'); return; }
     return;
   }
   if (TRAIN.kind === 'defending') {
