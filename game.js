@@ -2574,7 +2574,11 @@ function tryPossession(dt) {
     if (p.kickCd > 0 || p.off) continue;
     const isGK = p.role === 'GK';
     if (isGK && p.throwT > 0) continue;          // he has only just thrown it out
-    if (ball.cooldown > 0 && !isGK) continue;   // the kick cooldown must not lock a keeper out of a save
+    /* the cooldown exists so the man who just kicked it cannot instantly take it
+       back. It used to lock out everybody, which let a kicked ball pass straight
+       through a defender standing in its path for a fifth of a second. Only the
+       kicker is locked out now. */
+    if (ball.cooldown > 0 && !isGK && p !== ball.lastKicker) continue;
     const d = Math.hypot(p.pos.x - ball.pos.x, p.pos.z - ball.pos.z);
     const reach = isGK ? (p.dive > 0 ? 1.45 : 1.6) : 1.2;
     if (d < reach && ball.pos.y < (isGK ? 2.3 : 1.9) && d < bd) { bd = d; best = p; }
