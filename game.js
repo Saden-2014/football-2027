@@ -5849,7 +5849,7 @@ const SLOTS_KEY = 'fb2027.slots.v1';
 function appSnapshot() {
   return { home: APP.home, away: APP.away, mode: APP.mode, setup: APP.setup, lastResult: APP.lastResult,
     comps: APP.comps, activeComp: APP.activeComp, squad: APP.squad, trophies: APP.trophies, coins: APP.coins,
-    training: APP.training, club: APP.club };
+    training: APP.training, club: APP.club, benchRoles: APP.benchRoles };
 }
 function freshSnapshot() {
   return { home: 'alex', away: 'nile', mode: 'quick', setup: Object.assign({}, APP.setup),
@@ -5892,6 +5892,7 @@ function applySlotData(s) {
   APP.coins = typeof s.coins === 'number' ? s.coins : (APP.coins || 500);
   APP.training = s.training || APP.training || null;
   APP.club = Array.isArray(s.club) ? s.club : [];
+  APP.benchRoles = s.benchRoles || null;
   APP.trophies = s.trophies;
 }
 
@@ -7141,8 +7142,8 @@ function roleBag(n) {
   return out;
 }
 
-function rollSigning(band, role) {
-  const used = new Set(clubList().map(c => c.name).concat(HOME_NAMES).concat(BENCH_NAMES));
+function rollSigning(band, role, taken) {
+  const used = taken || new Set(clubList().map(c => c.name).concat(HOME_NAMES).concat(BENCH_NAMES));
   let best = null;
   for (let tries = 0; tries < 40; tries++) {
     const name = SIGN_NAMES[Math.floor(Math.random() * SIGN_NAMES.length)];
@@ -7203,8 +7204,21 @@ function openPack(id) {
   APP.coins -= p.price;
   const pulled = [];
   const bag = roleBag(p.count);
-  for (let i = 0; i < p.count; i++) pulled.push(rollSigning(p, bag[i]));
+  /* one name per pack: two Tamer cards in one pack is a bug, not a coincidence */
+  const taken = new Set(clubList().map(c => c.name).concat(squadNow().bench).concat(squadNow().lineup));
+  for (let i = 0; i < p.count; i++) {
+    const c = rollSigning(p, bag[i], taken);
+    taken.add(c.name);
+    pulled.push(c);
+  }
   APP.club = clubList().concat(pulled);
+  /* a signing joins the bench, so he can be put on the pitch from Team Management */
+  const sq = squadNow();
+  if (!APP.benchRoles) APP.benchRoles = {};
+  pulled.forEach(c => {
+    if (sq.bench.indexOf(c.name) < 0) sq.bench.push(c.name);
+    APP.benchRoles[c.name] = c.role;
+  });
   saveApp();
   renderCoins(); renderPacks();
   /* the reveal: one card after another, the best one called out */
@@ -7350,6 +7364,7 @@ function trainSetup() {
     p.pos.set(0, 0, 0); p.vel.set(0, 0, 0);
     if (att) { att.pos.set(9, 0, (Math.random() - 0.5) * 4); att.vel.set(0, 0, 0); giveBall(att); }
     TRAIN.attacker = att || null;
+    TRAIN.kicked = false;
   } else if (kind === 'keeper') {
     /* you are the keeper: the pad moves him, an attacker shoots from the edge of the box */
     const gk = players.find(q => q.team === 1 && q.role === 'GK');
@@ -7421,6 +7436,7 @@ function trainSetup() {
   /* a drill is its own game: the scoreboard starts at nil, it was carrying the
      last drill's score across */
   match.scoreHome = 0; match.scoreAway = 0;
+  updateScore();                  // the board is painted from the fields: reset it too
   TRAIN.refScore = 0;
   TRAIN.refAway = 0;
   TRAIN.t = 0;
@@ -7564,10 +7580,15 @@ function trainingWatch(dt) {
     return;
   }
   if (TRAIN.kind === 'defending') {
+    if (TRAIN.attacker && ball.owner === TRAIN.attacker) TRAIN.kicked = true;   // he had it
     if (ball.owner === controlled) { trainRecord('GOAL'); return; }        // GOAL here reads as WON
-    /* he lost it to anyone at all: the attempt is over */
-    if (TRAIN.attacker && ball.owner && ball.owner !== TRAIN.attacker && ball.owner !== controlled) { trainRecord('MISS'); return; }
-    if (TRAIN.attacker && !ball.owner && Math.abs(ball.pos.x - TRAIN.attacker.pos.x) > 6) { trainRecord('MISS'); return; }
+    /* the attacker no longer has it: a tackle that knocked it loose is a win, and a
+       third man picking it up is the end of the attempt either way */
+    if (TRAIN.attacker && TRAIN.kicked && ball.owner !== TRAIN.attacker) {
+      if (!ball.owner || ball.owner === controlled || ball.owner.team === 1) { TRAIN.why = 'wonLoose'; trainRecord('GOAL'); return; }
+      TRAIN.why = 'lostIt'; trainRecord('MISS'); return;
+    }
+    if (TRAIN.attacker && !ball.owner && Math.abs(ball.pos.x - TRAIN.attacker.pos.x) > 6) { TRAIN.why = 'loose'; trainRecord('GOAL'); return; }
     if (TRAIN.attacker && TRAIN.attacker.pos.x < -9) { trainRecord('MISS'); return; }
     if (TRAIN.t > 10) { trainRecord('MISS'); return; }
     return;
@@ -7625,9 +7646,10 @@ function renderTeamMgmt() {
       '<span class="tm-info" data-info="' + i + '" title="Player card">i</span></div>';
   }).join('');
   const BROLE = ['MID', 'ATT', 'DEF', 'MID', 'DEF'];
+  const roleOf = (n, i) => (APP.benchRoles && APP.benchRoles[n]) || BROLE[i % BROLE.length];
   bench.innerHTML = sq.bench.map((n, i) =>
     '<div class="tm-row" data-sub="' + i + '"><b>' + (12 + i) + '</b>' + n +
-    '<i>' + BROLE[i % BROLE.length] + '</i>' +
+    '<i>' + roleOf(n, i) + '</i>' +
     '<span class="tm-info" data-info="b' + i + '" title="Player card">i</span></div>').join('');
   const hint = $('tmHint'), capNote = $('tmCapNote');
   if (hint) hint.textContent = tmPick >= 0
@@ -7654,7 +7676,8 @@ function renderTeamMgmt() {
     ev.stopPropagation();
     const j = parseInt(String(el.dataset.info).slice(1), 10);
     const BR = ['MID', 'ATT', 'DEF', 'MID', 'DEF'];      // the bench is a squad, not a pile of subs
-    uiClick(); openPlayerCard(sq.bench[j], 11 + j, 12 + j, BR[j % BR.length]);
+    const role = (APP.benchRoles && APP.benchRoles[sq.bench[j]]) || BR[j % BR.length];
+    uiClick(); openPlayerCard(sq.bench[j], 11 + j, 12 + j, role);
   });
   xi.querySelectorAll('[data-starter]').forEach(el => el.onclick = () => {
     uiClick(); const i = parseInt(el.dataset.starter, 10); tmPick = (tmPick === i ? -1 : i); renderTeamMgmt();
