@@ -7156,13 +7156,16 @@ const PACKS = [
     note: 'Three squad players, 58 to 70 rated.' },
   { id: 'silver', name: 'SILVER PACK', ic: '\u{1F4E6}', price: 900, count: 3, min: 68, max: 80, tier: 'silver',
     note: 'Three starters, 68 to 80 rated.' },
-  { id: 'gold', name: 'GOLD PACK', ic: '\u{1F4E6}', price: 1800, count: 3, min: 76, max: 90, tier: 'gold',
-    note: 'Three top players, 76 to 90 rated.' }
+  { id: 'gold', name: 'GOLD PACK', ic: '\u{1F4E6}', price: 1800, count: 3, min: 76, max: 90, tier: 'gold', top: 80,
+    note: 'Three top players, 76 to 90 rated, one of them gold.' }
 ];
 const SIGN_NAMES = ['Rami', 'Hazem', 'Bilal', 'Anas', 'Marwan', 'Yehia', 'Amr', 'Seif', 'Tamer', 'Wael',
   'Idris', 'Khalid', 'Fouad', 'Nabil', 'Sherif', 'Hamza', 'Adham', 'Mido', 'Ayman', 'Gamal',
   'Luca', 'Mateo', 'Diego', 'Nico', 'Tomas', 'Andre', 'Rui', 'Ivan', 'Pavel', 'Marko',
-  'Sami', 'Yannis', 'Kofi', 'Musa', 'Junior', 'Elias', 'Oskar', 'Viktor', 'Dario', 'Emre'];
+  'Sami', 'Yannis', 'Kofi', 'Musa', 'Junior', 'Elias', 'Oskar', 'Viktor', 'Dario', 'Emre',
+  'Youssef', 'Karim', 'Omar', 'Ali', 'Hassan', 'Mostafa', 'Tarek', 'Ziad', 'Ramy', 'Fady',
+  'Nour', 'Basem', 'Hany', 'Islam', 'Magdy', 'Sayed', 'Ashraf', 'Atef', 'Galal', 'Ragab',
+  'Sabry', 'Wagih', 'Yasser', 'Zeyad', 'Amin', 'Bassel', 'Hossam', 'Mazen', 'Nader', 'Walid'];
 const SIGN_ROLES = ['GK', 'DEF', 'DEF', 'MID', 'MID', 'ATT'];
 const NATS = ['EGY', 'BRA', 'ARG', 'POR', 'FRA', 'ESP', 'ENG', 'NGA', 'GHA', 'MAR', 'SEN', 'ITA', 'GER', 'NED', 'BEL', 'CRO', 'SRB', 'DEN', 'SWE', 'TUR'];
 function natOf(name) { return NATS[nameHash(name) % NATS.length]; }
@@ -7172,12 +7175,14 @@ function ovrTier(ovr) { return ovr >= 80 ? 'gold' : ovr >= 73 ? 'silver' : 'bron
 /* a shirt number that belongs to the player: 2 to 98, never 0, always the same */
 function shirtNo(name) { return 2 + (nameHash(name) % 97); }
 const SIGN_SURNAMES = ['Bakr', 'Fahmy', 'Nasser', 'Halim', 'Zaki', 'Sobhi', 'Mansour', 'Riad', 'Darwish', 'Farid',
-  'Costa', 'Silva', 'Moro', 'Kovac', 'Petrov', 'Rossi', 'Duarte', 'Vega', 'Lind', 'Bakke'];
+  'Costa', 'Silva', 'Moro', 'Kovac', 'Petrov', 'Rossi', 'Duarte', 'Vega', 'Lind', 'Bakke',
+  'Kamal', 'Othman', 'Sabri', 'Masry', 'Shaaban', 'Gaber', 'Sultan', 'Rashad', 'Hegazy', 'Farouk', 'Aziz', 'Salem'];
 
 function clubList() { if (!Array.isArray(APP.club)) APP.club = []; return APP.club; }
 /* test handle for the pack system: the same functions the screen calls */
 if (window.__fb) {
-  window.__fb.packs = { PACKS, signPool, roleRange, playerProfile, ovrTier, rollSigning, openPack };
+  window.__fb.packs = { PACKS, signPool, roleRange, playerProfile, ovrTier, rollSigning, rollTopSigning, signingInBand, openPack,
+    hold() { if (pkSeq) { clearTimeout(pkSeq.timer); pkSeq.timer = null; } } };
 }
 
 /* one bag per pack, shuffled, so a pack is a squad and not three centre backs */
@@ -7194,9 +7199,11 @@ let SIGN_POOL = null;
 function signPool() {
   if (SIGN_POOL) return SIGN_POOL;
   SIGN_POOL = [];
+  const seen = new Set();
+  const add = (n) => { if (!seen.has(n)) { seen.add(n); SIGN_POOL.push(n); } };
   for (const f of SIGN_NAMES) {
-    SIGN_POOL.push(f);
-    for (const sn of SIGN_SURNAMES) SIGN_POOL.push(f + ' ' + sn);
+    add(f);
+    for (const sn of SIGN_SURNAMES) add(f + ' ' + sn);
   }
   return SIGN_POOL;
 }
@@ -7212,29 +7219,49 @@ function roleRange(role) {
   return ROLE_RANGE[role];
 }
 
-function rollSigning(band, role, taken, takenRoles) {
-  const used = taken || new Set(clubList().map(c => baseName(c.name)).concat(HOME_NAMES).concat(BENCH_NAMES));
-  const pick = (r) => {
-    const cands = signPool().filter(n => {
-      if (used.has(baseName(n))) return false;
-      const o = playerProfile(n, 0, r).ovr;
-      return o >= band.min && o <= band.max;
-    });
-    if (!cands.length) return null;
-    const name = cands[Math.floor(Math.random() * cands.length)];
-    const prof = playerProfile(name, 0, r);
-    return { name, role: r, nat: natOf(name), num: shirtNo(name), ovr: prof.ovr, pace: prof.pace, sho: prof.sho, pas: prof.pas, dri: prof.dri, def: prof.def, phy: prof.phy };
+/* one signing inside a rating band. The card is always inside the band: a pack that
+   says 76 to 90 never hands out a 75. If every first name is spoken for, a surname
+   variant is allowed before the band is ever called empty. */
+function signingInBand(band, role, usedBase, usedFull) {
+  const fits = (n) => {
+    const o = playerProfile(n, 0, role).ovr;
+    return o >= band.min && o <= band.max;
   };
-  let got = role ? pick(role) : null;
+  const free = (n) => !usedFull.has(n) && !usedBase.has(baseName(n));
+  let cands = signPool().filter(n => free(n) && fits(n));
+  if (!cands.length) cands = signPool().filter(n => !usedFull.has(n) && fits(n));
+  if (!cands.length) return null;
+  const name = cands[Math.floor(Math.random() * cands.length)];
+  const prof = playerProfile(name, 0, role);
+  return { name, role, nat: natOf(name), num: shirtNo(name), ovr: prof.ovr,
+    pace: prof.pace, sho: prof.sho, pas: prof.pas, dri: prof.dri, def: prof.def, phy: prof.phy };
+}
+
+function rollSigning(band, role, taken, takenRoles, takenFull) {
+  const usedBase = taken || new Set(clubList().map(c => baseName(c.name)).concat(HOME_NAMES).concat(BENCH_NAMES));
+  const usedFull = takenFull || new Set(clubList().map(c => c.name).concat(HOME_NAMES).concat(BENCH_NAMES));
+  let got = role ? signingInBand(band, role, usedBase, usedFull) : null;
   if (!got) {
     /* that role cannot reach the band, or every name is taken: any role that can */
     let roles = SIGN_ROLES.filter(r => roleRange(r).max >= band.min);
     for (let i = roles.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); const t = roles[i]; roles[i] = roles[j]; roles[j] = t; }
     /* a pack is a squad: roles not already in it come first, so it is not three keepers */
     if (takenRoles && takenRoles.size) roles = roles.filter(r => !takenRoles.has(r)).concat(roles.filter(r => takenRoles.has(r)));
-    for (const r of roles) { got = pick(r); if (got) break; }
+    for (const r of roles) { got = signingInBand(band, r, usedBase, usedFull); if (got) break; }
   }
   return got;   // null means the band is exhausted: the caller decides, never a below-floor card
+}
+
+/* a pack that promises a top card deals one: the gold band is reached from whichever
+   position can actually get there, and the position that is thinnest in the pack goes first */
+function rollTopSigning(pack, usedBase, usedFull, usedPos) {
+  const roles = ['GK', 'DEF', 'MID', 'ATT'].filter(r => roleRange(r).max >= pack.top);
+  roles.sort((a, b) => ((usedPos && usedPos[a]) || 0) - ((usedPos && usedPos[b]) || 0));
+  for (const r of roles) {
+    const c = signingInBand({ min: pack.top, max: pack.max }, r, usedBase, usedFull);
+    if (c) return c;
+  }
+  return null;
 }
 
 function renderPacks() {
@@ -7289,6 +7316,8 @@ function openPack(id) {
   const usedPos = {};
   const taken = new Set(clubList().map(c => baseName(c.name))
     .concat(squadNow().bench.map(baseName)).concat(squadNow().lineup.map(baseName)));
+  const takenFull = new Set(clubList().map(c => c.name)
+    .concat(squadNow().bench.map(x => x.name)).concat(squadNow().lineup.map(x => x.name)));
   const takenRoles = new Set();
   for (let i = 0; i < p.count; i++) {
     let roles = achievable.filter(r => (usedPos[r] || 0) < 2);
@@ -7296,9 +7325,15 @@ function openPack(id) {
     const least = Math.min.apply(null, roles.map(r => usedPos[r] || 0));
     const pool = roles.filter(r => (usedPos[r] || 0) === least);
     const wantRole = pool[Math.floor(Math.random() * pool.length)];
-    const c = rollSigning(p, wantRole, taken, takenRoles);
+    /* a pack that promises a top card saves it for last: if the pulls so far have no
+       top card, the final card of the pack is one, so the best is the finale */
+    const lastCard = i === p.count - 1;
+    let c = (p.top && lastCard && !pulled.some(x => x.ovr >= p.top))
+      ? rollTopSigning(p, taken, takenFull, usedPos) : null;
+    if (!c) c = rollSigning(p, wantRole, taken, takenRoles, takenFull);
     if (!c) break;                       // never a card below the pack's floor
     taken.add(baseName(c.name));
+    takenFull.add(c.name);
     takenRoles.add(c.role);
     usedPos[c.role] = (usedPos[c.role] || 0) + 1;
     pulled.push(c);
@@ -7307,7 +7342,7 @@ function openPack(id) {
     /* the pool ran dry for this band: hand the coins back rather than short-change him */
     APP.coins += p.price;
     saveApp(); renderCoins(); renderPacks();
-    toast('That pack is sold out of names, coins refunded');
+    toast('No players left for this pack. Coins refunded.');
     return;
   }
   APP._lastPull = pulled;
