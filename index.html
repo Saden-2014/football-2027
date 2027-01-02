@@ -268,6 +268,44 @@
     #tcnHudName{display:none}
     #tcnHud b{font-size:11px}
   }
+  /* ---------- packs ---------- */
+  .pk-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
+  .pk-card{background:linear-gradient(180deg,rgba(16,32,58,.96),rgba(8,18,34,.96));border:1px solid rgba(120,175,255,.3);
+    border-radius:12px;padding:10px;display:flex;flex-direction:column;gap:6px;color:#e8f1ff;text-align:left;cursor:pointer}
+  .pk-card.silver{border-color:rgba(190,215,255,.55)}
+  .pk-card.gold{border-color:rgba(255,212,94,.6);box-shadow:0 0 20px rgba(255,212,94,.16)}
+  .pk-card .pk-ic{font-size:20px;line-height:1}
+  .pk-card b{font-size:12px;letter-spacing:1px}
+  .pk-card small{font-size:9px;color:#9dbde6;line-height:1.35;min-height:24px}
+  .pk-card .pk-price{font:900 11px system-ui,sans-serif;color:#ffd45e;letter-spacing:.6px}
+  .pk-card button{margin-top:auto;border:0;border-radius:8px;padding:7px;font:900 11px system-ui,sans-serif;letter-spacing:1px;
+    background:linear-gradient(180deg,#4f8fff,#2f6fd8);color:#fff;cursor:pointer}
+  .pk-card button:disabled{background:rgba(120,175,255,.18);color:#7f9dc4;cursor:default}
+  .pk-club{margin-top:2px;min-height:0}
+  .pk-club h3{margin:0 0 6px;font:800 9.5px system-ui,sans-serif;letter-spacing:2px;color:#9dbde6}
+  .pk-club h3 span{color:#ffd45e}
+  .pk-club-list{display:flex;gap:6px;overflow-x:auto;padding-bottom:4px}
+  .pk-chip{flex:0 0 auto;border:1px solid rgba(120,175,255,.28);border-radius:9px;padding:5px 8px;background:rgba(10,22,42,.9);
+    font:700 10px system-ui,sans-serif;color:#dbe9ff;white-space:nowrap}
+  .pk-chip b{display:block;color:#ffd45e;font-size:11px}
+  #ovPack{place-items:center;z-index:70}   /* above the app screens, which paint after it */
+  #ovPack .pk-stage{display:flex;flex-direction:column;align-items:center;gap:12px}
+  #ovPack .pk-title{font:900 13px system-ui,sans-serif;letter-spacing:4px;color:#bfd8ff}
+  #ovPack .pk-cards{display:flex;gap:12px}
+  .pk-rc{width:108px;height:148px;border-radius:12px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;
+    background:linear-gradient(180deg,#16305a,#0a1830);border:1px solid rgba(120,175,255,.4);color:#fff;opacity:0;
+    transform:translateY(16px) scale(.94);animation:pkIn .5s cubic-bezier(.2,.9,.2,1) forwards}
+  .pk-rc.gold{border-color:#ffd45e;box-shadow:0 0 26px rgba(255,212,94,.35)}
+  .pk-rc.silver{border-color:#cfe2ff}
+  .pk-rc b{font-size:22px;color:#ffd45e;line-height:1}
+  .pk-rc u{text-decoration:none;font:800 11px system-ui,sans-serif;letter-spacing:.5px}
+  .pk-rc s{text-decoration:none;font:700 9px system-ui,sans-serif;color:#9dbde6}
+  @keyframes pkIn{to{opacity:1;transform:none}}
+  @media (max-height:430px){
+    .pk-rc{width:84px;height:118px}
+    .pk-rc b{font-size:18px}
+    .pk-card small{min-height:0;font-size:8.5px}
+  }
   /* ---------- player card ---------- */
   .tm-info{margin-left:4px;width:14px;height:14px;border-radius:50%;display:grid;place-items:center;
     font:700 8px/1 system-ui,sans-serif;color:#0b1b34;background:#8fb4e8;flex:0 0 auto}
@@ -1136,6 +1174,7 @@ body.so-mode #buttons,body.so-mode #stick,body.so-mode #stickzone,body.so-mode #
     <button class="ap-ri" data-go="teams" title="Teams">&#9638;</button>
     <button class="ap-ri" data-go="settings" title="Settings">&#9881;</button>
     <button class="ap-ri" data-go="trophies" title="Trophy room">&#127942;</button>
+    <button class="ap-ri" data-go="packs" title="Packs">&#127873;</button>
   </aside>
   <main class="ap-main">
 
@@ -1170,6 +1209,7 @@ body.so-mode #buttons,body.so-mode #stick,body.so-mode #stickzone,body.so-mode #
         <button class="ap-card soon" data-soon="LEAGUES"><span class="ic">&#128202;</span><b>LEAGUES</b><p>Season table and fixtures</p></button>
         <button class="ap-card" data-go="training"><span class="ic">&#127919;</span><b>TRAINING CENTER</b><p>Penalties, free kicks, corners and more</p></button>
         <button class="ap-card" data-go="tm"><span class="ic">&#128101;</span><b>TEAM MANAGEMENT</b><p>Formation, captain, subs, player cards</p></button>
+        <button class="ap-card" data-go="packs"><span class="ic">&#127873;</span><b>PACKS</b><p>Spend coins, open a pack, sign players</p></button>
         <button class="ap-card soon" data-soon="STATISTICS"><span class="ic">&#128200;</span><b>STATISTICS</b><p>Record, goals, trophies</p></button>
       </div>
     </section>
@@ -1294,6 +1334,21 @@ body.so-mode #buttons,body.so-mode #stick,body.so-mode #stickzone,body.so-mode #
       <div class="tcn-grid" id="tcnGrid"></div>
       <div class="ap-note" id="tcnNote">Pick a drill. Every drill uses the match engine: the same shooting, the same keeper, the same ball.</div>
     </section>
+
+    <section class="ap-scr" id="scrPacks">
+      <div class="ap-head"><h2>PACKS <span>STORE</span></h2>
+        <div class="ap-coins" style="margin-left:auto;margin-right:10px"><span class="ap-coins-i">&#9679;</span><b id="pkCoins">500</b> <small>COINS</small></div>
+        <button class="ap-back" data-go="menu">BACK</button></div>
+      <div class="pk-grid" id="pkGrid"></div>
+      <div class="ap-note" id="pkNote">Coins come from matches. Every pack opens on screen and its players go straight into your club.</div>
+      <div class="pk-club"><h3>YOUR SIGNINGS <span id="pkCount">0</span></h3><div class="pk-club-list" id="pkClub"></div></div>
+    </section>
+
+    <div class="overlay" id="ovPack"><div class="pk-stage">
+      <div class="pk-title" id="pkTitle">PACK</div>
+      <div class="pk-cards" id="pkCards"></div>
+      <div class="pk-actions"><button class="ap-go" id="pkCollect">COLLECT</button></div>
+    </div></div>
 
     <section class="ap-scr" id="scrTm">
       <div class="ap-head"><h2>TEAM <span>MANAGEMENT</span></h2>

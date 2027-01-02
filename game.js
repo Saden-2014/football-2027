@@ -2668,7 +2668,16 @@ function tryPossession(dt) {
        locks out the kicker only: everyone else can intercept straight away. */
     if (ball.cooldown > 0 && !isGK && p === ball.lastKicker) continue;
     const d = Math.hypot(p.pos.x - ball.pos.x, p.pos.z - ball.pos.z);
-    const reach = isGK ? (p.dive > 0 ? 1.45 : 1.6) : 1.2;
+    /* a keeper moving into the ball gets a little more of himself behind it: at a
+       flat 1.6 m a correctly steered save missed by four centimetres */
+    let gkReach = p.dive > 0 ? 1.45 : 1.6;
+    if (isGK) {
+      const bx = ball.pos.x - p.pos.x, bz = ball.pos.z - p.pos.z;
+      const bd = Math.hypot(bx, bz) || 1;
+      const closing = (p.vel.x * bx + p.vel.z * bz) / bd;      // how fast he is coming onto it
+      if (closing > 0.8) gkReach += Math.min(0.35, 0.14 + closing * 0.035);
+    }
+    const reach = isGK ? gkReach : 1.2;
     if (d < reach && ball.pos.y < (isGK ? 2.3 : 1.9) && d < bd) { bd = d; best = p; }
   }
   if (best) {
@@ -5840,7 +5849,7 @@ const SLOTS_KEY = 'fb2027.slots.v1';
 function appSnapshot() {
   return { home: APP.home, away: APP.away, mode: APP.mode, setup: APP.setup, lastResult: APP.lastResult,
     comps: APP.comps, activeComp: APP.activeComp, squad: APP.squad, trophies: APP.trophies, coins: APP.coins,
-    training: APP.training };
+    training: APP.training, club: APP.club };
 }
 function freshSnapshot() {
   return { home: 'alex', away: 'nile', mode: 'quick', setup: Object.assign({}, APP.setup),
@@ -5882,6 +5891,7 @@ function applySlotData(s) {
   APP.squad = s.squad || null;
   APP.coins = typeof s.coins === 'number' ? s.coins : (APP.coins || 500);
   APP.training = s.training || APP.training || null;
+  APP.club = Array.isArray(s.club) ? s.club : [];
   APP.trophies = s.trophies;
 }
 
@@ -5916,7 +5926,7 @@ const DIFF_ORDER = ['beginner', 'amateur', 'pro', 'world'];
 const $ = (id) => document.getElementById(id);
 const ovAppEl = $('ovApp');
 APP.comps = APP.comps || {};
-const SCREENS = { menu: $('scrMenu'), modes: $('scrModes'), teams: $('scrTeams'), setup: $('scrSetup'), preview: $('scrPreview'), soon: $('scrSoon'), trophy: $('scrTrophy'), tm: $('scrTm'), stats: $('scrStats'), saves: $('scrSaves'), training: $('scrTraining') };
+const SCREENS = { menu: $('scrMenu'), modes: $('scrModes'), teams: $('scrTeams'), setup: $('scrSetup'), preview: $('scrPreview'), soon: $('scrSoon'), trophy: $('scrTrophy'), tm: $('scrTm'), stats: $('scrStats'), saves: $('scrSaves'), training: $('scrTraining'), packs: $('scrPacks') };
 let appScreen = 'menu';
 
 function toast(msg) {
@@ -5944,6 +5954,7 @@ function showScreen(name) {
   if (name === 'training') renderTraining();
   if (name === 'stats') renderStats();
   if (name === 'saves') renderSaves();
+  if (name === 'packs') renderPacks();
 }
 function openApp() {
   enterApp('menu');
@@ -7098,6 +7109,131 @@ function closePlayerCard() {
 
 
 /* ---------------------------------------------------------
+   PACKS
+   ---------------------------------------------------------
+   Coins come from matches, packs cost coins, a pack opens on screen and its
+   players go into the club list on the same screen. Nothing here invents a
+   player's numbers: the rating on the card is the same playerProfile() the rest
+   of the game reads, so a signing that says 78 is a 78 everywhere.
+   --------------------------------------------------------- */
+const PACKS = [
+  { id: 'bronze', name: 'BRONZE PACK', ic: '\u{1F4E6}', price: 400, count: 3, min: 58, max: 70, tier: 'bronze',
+    note: 'Three squad players, 58 to 70 rated.' },
+  { id: 'silver', name: 'SILVER PACK', ic: '\u{1F4E6}', price: 900, count: 3, min: 68, max: 80, tier: 'silver',
+    note: 'Three starters, 68 to 80 rated.' },
+  { id: 'gold', name: 'GOLD PACK', ic: '\u{1F4E6}', price: 1800, count: 3, min: 76, max: 90, tier: 'gold',
+    note: 'Three top players, 76 to 90 rated.' }
+];
+const SIGN_NAMES = ['Rami', 'Hazem', 'Bilal', 'Anas', 'Marwan', 'Yehia', 'Amr', 'Seif', 'Tamer', 'Wael',
+  'Idris', 'Khalid', 'Fouad', 'Nabil', 'Sherif', 'Hamza', 'Adham', 'Mido', 'Ayman', 'Gamal',
+  'Luca', 'Mateo', 'Diego', 'Nico', 'Tomas', 'Andre', 'Rui', 'Ivan', 'Pavel', 'Marko',
+  'Sami', 'Yannis', 'Kofi', 'Musa', 'Junior', 'Elias', 'Oskar', 'Viktor', 'Dario', 'Emre'];
+const SIGN_ROLES = ['GK', 'DEF', 'DEF', 'MID', 'MID', 'ATT'];
+
+function clubList() { if (!Array.isArray(APP.club)) APP.club = []; return APP.club; }
+
+/* one bag per pack, shuffled, so a pack is a squad and not three centre backs */
+function roleBag(n) {
+  const bag = ['GK', 'DEF', 'MID', 'ATT', 'MID', 'DEF'];
+  for (let i = bag.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); const t = bag[i]; bag[i] = bag[j]; bag[j] = t; }
+  const out = [];
+  for (let i = 0; i < n; i++) out.push(bag[i % bag.length]);
+  return out;
+}
+
+function rollSigning(band, role) {
+  const used = new Set(clubList().map(c => c.name).concat(HOME_NAMES).concat(BENCH_NAMES));
+  let best = null;
+  for (let tries = 0; tries < 40; tries++) {
+    const name = SIGN_NAMES[Math.floor(Math.random() * SIGN_NAMES.length)];
+    if (used.has(name)) continue;
+    if (!role) role = SIGN_ROLES[Math.floor(Math.random() * SIGN_ROLES.length)];
+    const prof = playerProfile(name, 0, role);
+    const ovr = prof.ovr;
+    if (ovr >= band.min && ovr <= band.max) return { name, role, ovr, pace: prof.pace, sho: prof.sho, pas: prof.pas, dri: prof.dri, def: prof.def, phy: prof.phy };
+    const miss = ovr < band.min ? band.min - ovr : ovr - band.max;
+    if (!best || miss < best.miss) best = { name, role, ovr, miss, prof };
+  }
+  if (best) return { name: best.name, role: best.role, ovr: best.ovr, pace: best.prof.pace, sho: best.prof.sho, pas: best.prof.pas, dri: best.prof.dri, def: best.prof.def, phy: best.prof.phy };
+  return { name: SIGN_NAMES[0], role: 'MID', ovr: band.min };
+}
+
+function renderPacks() {
+  const grid = document.getElementById('pkGrid');
+  const coinsEl = document.getElementById('pkCoins');
+  if (coinsEl) coinsEl.textContent = (APP.coins || 0).toLocaleString('en-US');
+  if (grid) {
+    grid.innerHTML = PACKS.map(p => {
+      const can = (APP.coins || 0) >= p.price;
+      return '<div class="pk-card ' + p.tier + '">' +
+        '<span class="pk-ic">' + p.ic + '</span>' +
+        '<b>' + p.name + '</b>' +
+        '<small>' + p.note + '</small>' +
+        '<span class="pk-price">' + p.price.toLocaleString('en-US') + ' COINS</span>' +
+        '<button data-pack="' + p.id + '"' + (can ? '' : ' disabled') + '>' + (can ? 'OPEN PACK' : 'NOT ENOUGH COINS') + '</button>' +
+        '</div>';
+    }).join('');
+    grid.querySelectorAll('[data-pack]').forEach(b => {
+      b.onclick = () => openPack(b.dataset.pack);
+    });
+  }
+  const club = clubList();
+  const cnt = document.getElementById('pkCount');
+  if (cnt) cnt.textContent = club.length;
+  const list = document.getElementById('pkClub');
+  if (list) {
+    list.innerHTML = club.length
+      ? club.slice().reverse().map((c, i) =>
+          '<div class="pk-chip" data-sign="' + (club.length - 1 - i) + '"><b>' + c.ovr + '</b>' + c.name + ' \u00B7 ' + c.role + '</div>').join('')
+      : '<div class="pk-chip">No signings yet</div>';
+    /* tapping a signing opens his card: the same card the squad uses */
+    list.querySelectorAll('[data-sign]').forEach(el => {
+      el.onclick = () => {
+        const c = clubList()[+el.dataset.sign];
+        if (c) openPlayerCard(c.name, 0, 30 + (+el.dataset.sign), c.role);   // (name, slot, number, role)
+      };
+    });
+  }
+}
+
+function openPack(id) {
+  const p = PACKS.find(x => x.id === id);
+  if (!p) return;
+  if ((APP.coins || 0) < p.price) { toast('Not enough coins'); return; }
+  APP.coins -= p.price;
+  const pulled = [];
+  const bag = roleBag(p.count);
+  for (let i = 0; i < p.count; i++) pulled.push(rollSigning(p, bag[i]));
+  APP.club = clubList().concat(pulled);
+  saveApp();
+  renderCoins(); renderPacks();
+  /* the reveal: one card after another, the best one called out */
+  const ov = document.getElementById('ovPack');
+  const cards = document.getElementById('pkCards');
+  const title = document.getElementById('pkTitle');
+  if (title) title.textContent = p.name;
+  if (cards) {
+    cards.innerHTML = pulled.map((c, i) =>
+      '<div class="pk-rc ' + p.tier + '" style="animation-delay:' + (i * 0.22) + 's">' +
+      '<b>' + c.ovr + '</b><u>' + c.name + '</u><s>' + c.role + '</s></div>').join('');
+  }
+  if (ov) ov.classList.add('show');
+  sfx.whistle();
+}
+
+function closePack() {
+  const ov = document.getElementById('ovPack');
+  if (ov) ov.classList.remove('show');
+  renderPacks();
+}
+(function wirePacks() {
+  const b = document.getElementById('pkCollect');
+  if (b) b.onclick = closePack;
+  const ov = document.getElementById('ovPack');
+  if (ov) ov.addEventListener('pointerdown', (e) => { if (e.target === ov) closePack(); });
+})();
+
+/* ---------------------------------------------------------
    TRAINING CENTER
    ---------------------------------------------------------
    Fourteen drills, run on the match engine itself: the same shooting, the same
@@ -7220,12 +7356,15 @@ function trainSetup() {
     const shooter = players.find(q => q.team === -1 && q.role === 'ATT') || players.find(q => q.team === -1 && q.role !== 'GK');
     for (const q of players) {
       if (q === gk || q === shooter) continue;
-      q.pos.set(q.team === 1 ? -38 : 38, 0, (Math.random() - 0.5) * 30);
+      /* everyone else up the other end: parked at -38 they stood in the shooting lane
+         and intercepted half the shots before they reached the keeper */
+      q.pos.set(34 + Math.random() * 6, 0, (Math.random() - 0.5) * 30);
     }
     /* the keeper defends the goal our team defends, and the away shooter attacks
        that same goal: the old setup had him shooting at the far one */
     if (gk) { setControlled(gk); gk.pos.set(-HL + 1.4, 0, 0); gk.vel.set(0, 0, 0); }
-    if (shooter) { shooter.pos.set(-HL + 17, 0, (Math.random() - 0.5) * 9); shooter.vel.set(0, 0, 0); giveBall(shooter); }
+    /* twelve metres, not seventeen: a keeper has to be able to reach a corner */
+    if (shooter) { shooter.pos.set(-HL + 12, 0, (Math.random() - 0.5) * 7); shooter.vel.set(0, 0, 0); giveBall(shooter); }
     TRAIN.shooter = shooter || null;
     TRAIN.keeper = gk || null;
     TRAIN.touch = false;
@@ -7353,12 +7492,15 @@ function trainingWatch(dt) {
     /* the strike animation releases the ball a moment later, so the aim is applied
        when the ball actually leaves his foot, not when the button was pressed */
     if (TRAIN.fired && !TRAIN.aimed && !ball.owner && Math.hypot(ball.vel.x, ball.vel.z) > 4) {
-      const gx2 = -HL, tz2 = (Math.random() < 0.5 ? -1 : 1) * (GOAL_W / 2 - 0.75);
+      const gx2 = -HL, tz2 = (Math.random() < 0.5 ? -1 : 1) * (2.0 + Math.random() * 0.7);
       const dx2 = gx2 - ball.pos.x, dz2 = tz2 - ball.pos.z, dd2 = Math.hypot(dx2, dz2) || 1;
       /* a training pace, not a match pace: at full power the ball crossed the whole
          box in six tenths of a second and no keeper could ever reach a corner */
-      const sp2 = Math.min(15, (Math.hypot(ball.vel.x, ball.vel.z) || 24) * 0.6);
+      const sp2 = Math.min(10.5, (Math.hypot(ball.vel.x, ball.vel.z) || 24) * 0.45);
       ball.vel.x = dx2 / dd2 * sp2; ball.vel.z = dz2 / dd2 * sp2;
+      /* a low drive, not a lob: with the strike's lift the ball was above the keeper's
+         reach at the line, so no amount of steering could save it */
+      ball.vel.y = Math.min(ball.vel.y, 0.8);
       TRAIN.aimed = true;
     }
     if (!TRAIN.fired) {
