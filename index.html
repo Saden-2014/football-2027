@@ -699,7 +699,51 @@
   #aimtext{color:#dfe9ff;font-size:11px;letter-spacing:.16em;text-shadow:0 2px 8px #000}
 
   /* match presentation: half time and full time read like a scoreboard */
-  .matchcard{min-width:min(92vw,430px);padding:16px 18px 18px}
+  .matchcard{min-width:min(92vw,430px);padding:16px 18px 18px;max-height:calc(100vh - 14px);overflow-y:auto}
+  /* your match analysis: what you did in each half, in four lines */
+  .an{margin-top:8px;border-top:1px solid rgba(120,175,255,.18);padding-top:6px}
+  .an h4{margin:0 0 4px;font:800 9px system-ui,sans-serif;letter-spacing:2px;color:#9dbde6}
+  .an .anr{display:grid;grid-template-columns:1fr 58px 58px;gap:4px;align-items:center;padding:2px 0}
+  .an .anr span{font:700 9px system-ui,sans-serif;letter-spacing:1px;color:#9dbde6}
+  .an .anr b{font:900 11px system-ui,sans-serif;color:#fff;text-align:center}
+  .an .anr.anh b{font:800 8px system-ui,sans-serif;letter-spacing:1px;color:#7fa6d6}
+  .an .anr.anh span{color:#bfd8ff}
+  .mrow{display:flex;gap:8px;margin-top:8px}
+  .mrow .btn{flex:1;margin-top:0}
+  /* a phone in landscape is 320 high: the card has to hold score, stats, the analysis
+     and the buttons without a scroll, so everything in it tightens up and the
+     stats and the analysis sit side by side */
+  @media (max-height:400px){
+    .mcols{display:grid;grid-template-columns:1fr 1fr;gap:7px}
+    .mcols .an{margin-top:0;border-top:0;padding-top:0;border-left:1px solid rgba(120,175,255,.18);padding-left:7px}
+    .mcols .an .anr{grid-template-columns:1fr 38px 38px;gap:3px}
+    .mcols .an .anr span{white-space:nowrap;font-size:8px;letter-spacing:.4px}
+    .mcols .an .anr b{font-size:9.5px}
+    .mcols .an h4{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+    .matchcard{padding:7px 12px 8px}
+    .mhead{padding-bottom:2px;margin-bottom:2px;font-size:8px}
+    .mscore{margin-bottom:2px;gap:6px}
+    .mteam{gap:2px}
+    .mteam small{display:none}
+    .mcrest{width:17px;height:17px;border-width:1.5px}
+    .mnum{font-size:20px}
+    .mteam b{font-size:11px}
+    .stats{margin:0 0 4px}
+    .srow{padding:0;font-size:9.5px;line-height:1.2}
+    .srow b{font-size:11px;min-width:26px}
+    .srow span{font-size:9px}
+    .sbar{height:4px;margin:1px 0 3px}
+    .an{margin-top:5px;padding-top:4px}
+    .an h4{font-size:8.5px;margin-bottom:1px;letter-spacing:1.6px}
+    .an .anr{padding:0;line-height:1.15}
+    .an .anr span{font-size:8.5px}
+    .an .anr b{font-size:10px}
+    .btn{padding:5px 10px;font-size:10.5px}
+    .btn.wide{margin-top:7px}
+    #ovFull .btn{margin-top:5px}
+    .mrow{margin-top:2px}
+    #fullLine{font-size:9px;margin:3px 0 2px}
+  }
   .mhead{display:flex;justify-content:space-between;align-items:center;font-size:10px;letter-spacing:.22em;
     color:#9fb6d8;border-bottom:1px solid rgba(255,255,255,.12);padding-bottom:8px;margin-bottom:12px}
   .mperiod{color:#ffd45e}
@@ -942,7 +986,10 @@
     <div class="mnum" id="halfScore">0 - 0</div>
     <div class="mteam r"><i class="mcrest" id="halfCrestA"></i><b id="halfNameA">NILE UTD</b><small>AWAY</small></div>
   </div>
-  <div class="stats" id="halfStats"></div>
+  <div class="mcols">
+    <div class="stats" id="halfStats"></div>
+    <div class="an" id="halfAn"></div>
+  </div>
   <button class="btn wide" id="btnSecond">CONTINUE &#8594;</button>
 </div></div>
 
@@ -953,11 +1000,16 @@
     <div class="mnum" id="fullScore">0 - 0</div>
     <div class="mteam r"><i class="mcrest" id="fullCrestA"></i><b id="fullNameA">NILE UTD</b><small>AWAY</small></div>
   </div>
-  <div class="stats" id="fullStats"></div>
+  <div class="mcols">
+    <div class="stats" id="fullStats"></div>
+    <div class="an" id="fullAn"></div>
+  </div>
   <p id="fullLine">Good match.</p>
   <button class="btn ghost" id="btnHighlights" style="display:none">WATCH HIGHLIGHTS</button>
-  <button class="btn" id="btnRestart2">PLAY AGAIN</button>
-  <button class="btn ghost" id="btnFullMenu">MAIN MENU</button>
+  <div class="mrow">
+    <button class="btn" id="btnRestart2">PLAY AGAIN</button>
+    <button class="btn ghost" id="btnFullMenu">MAIN MENU</button>
+  </div>
 </div></div>
 
 <div class="overlay" id="ovMatch"><div class="card scroll">
@@ -1500,6 +1552,6 @@ body.so-mode #buttons,body.so-mode #stick,body.so-mode #stickzone,body.so-mode #
     </main>
 </div>
 
-<script type="module" src="./game.js?v=70"></script>
+<script type="module" src="./game.js?v=80"></script>
 </body>
 </html>

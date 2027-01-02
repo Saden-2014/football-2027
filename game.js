@@ -1214,6 +1214,8 @@ const match = {
   clips: [],              // recorded goal clips, oldest first, for the highlights reel
   replayClip: null, replayDelay: 0, replayCap: '',
   stats: { shotsH: 0, shotsA: 0, foulsH: 0, foulsA: 0, cardsH: 0, cardsA: 0, possH: 0, possA: 0 },
+  an: { h1: { dist: 0, passes: 0, passesOk: 0, duels: 0, duelsWon: 0, stam: 1 },
+        h2: { dist: 0, passes: 0, passesOk: 0, duels: 0, duelsWon: 0, stam: 1 } },
   decisions: [],         // recent defensive decisions, newest last: {t, num, team, action, why}
   decConflicts: 0,       // must stay 0: a player never runs two actions at once
   gkRestart: false,      // the keeper is on a goal kick, so a short one is on
@@ -1459,6 +1461,11 @@ function laneRisk(from, to) {
 
 function pass(p, forward, mul) {
   if (ball.owner !== p) return;
+  if (p === controlled) {
+    const an = anNow();
+    an.passes++;
+    ball.lastPass = { by: p, an, t: match.clock };
+  }
   let best = null, bestScore = -1e9;
   const press = Math.min(...players.filter(o => o.team !== p.team).map(o => o.pos.distanceTo(p.pos)), 30);
   for (const q of players) {
@@ -1809,6 +1816,9 @@ function keeperRelease(gk) {
 }
 
 function giveBall(p) {
+  const lp = ball.lastPass;
+  if (lp && lp.by !== p && lp.by.team === p.team && match.clock - lp.t < 8) lp.an.passesOk++;
+  ball.lastPass = null;
   if (p.role === 'GK') { match.gkRestart = false; p.holdTimer = 0; p.holdTotal = 0; }
   ball.owner = p;
   ball.vel.set(0, 0, 0);
@@ -3214,6 +3224,34 @@ function fillMatchCard(prefix, period, clockLabel) {
   if (ca) ca.style.background = 'linear-gradient(140deg,' + teamAwaySel.crest[0] + ',' + teamAwaySel.crest[1] + ')';
 }
 
+/* the player's own half-by-half numbers: distance run, the stamina he finished on,
+   the passes he played and how many found a man, the duels he went into and won.
+   All of it read off what the match already does, nothing simulated for the panel. */
+function mkAn() { return { dist: 0, passes: 0, passesOk: 0, duels: 0, duelsWon: 0, stam: 1 }; }
+function anNow() {
+  if (!match.an) match.an = { h1: mkAn(), h2: mkAn() };
+  return match.half >= 2 ? match.an.h2 : match.an.h1;
+}
+function anHtml(both) {
+  const a = match.an || { h1: mkAn(), h2: mkAn() };
+  const name = (controlled && controlled.name) || 'YOU';
+  const row = (label, v1, v2) => '<div class="anr"><span>' + label + '</span><b>' + v1 + '</b>'
+    + (both ? '<b>' + v2 + '</b>' : '') + '</div>';
+  const head = both
+    ? '<div class="anr anh"><span>HALF</span><b>1ST</b><b>2ND</b></div>'
+    : '<div class="anr anh"><span>FIRST HALF</span><b>1ST</b></div>';
+  const d = (x) => Math.round(x.dist) + ' m';
+  const s = (x) => Math.round(x.stam * 100) + '%';
+  const p = (x) => x.passesOk + '/' + x.passes;
+  const du = (x) => x.duelsWon + '/' + x.duels;
+  return '<h4>ANALYSIS \u00b7 ' + name + '</h4>'
+    + head
+    + row('DISTANCE RUN', d(a.h1), d(a.h2))
+    + row('LOWEST STAMINA', s(a.h1), s(a.h2))
+    + row('PASSES', p(a.h1), p(a.h2))
+    + row('DUELS WON', du(a.h1), du(a.h2));
+}
+
 function statsHtml() {
   const st = match.stats;
   const total = Math.max(1, st.possH + st.possA);
@@ -4096,6 +4134,16 @@ function tackleContact(tackler, carrier) {
 }
 
 function tackleOutcome(tackler, carrier, kind) {
+  const res = tackleRoll(tackler, carrier, kind);
+  if (tackler === controlled) {
+    const an = anNow();
+    an.duels++;
+    if (res === 'win') an.duelsWon++;
+  }
+  return res;
+}
+
+function tackleRoll(tackler, carrier, kind) {
   /* just pulled off a skill: the ball is his, whatever the challenge does */
   if (carrier.shieldT > 0) return 'miss';
   /* a keeper holding the ball in his hands cannot be challenged */
@@ -4652,6 +4700,11 @@ function updateControlled(dt) {
     controlled.vel.multiplyScalar(Math.max(0, 1 - dt * 9.5));
   }
   controlled.stamina = THREE.MathUtils.clamp(controlled.stamina + (sprinting ? -dt * 0.09 : dt * 0.045), 0, 1);
+  /* his own half: how far he has run and the legs he has left */
+  const an = anNow();
+  an.dist += Math.hypot(controlled.vel.x, controlled.vel.z) * dt;
+  /* the emptiest his legs got in that half, not the value he recovered to by the whistle */
+  if (controlled.stamina < an.stam) an.stam = controlled.stamina;
 }
 
 /* ---------------------------------------------------------
@@ -4726,6 +4779,8 @@ function updateMatch(dt) {
       say('half', true);
       const hs = document.getElementById('halfStats');
       if (hs) hs.innerHTML = statsHtml();
+      const ha = document.getElementById('halfAn');
+      if (ha) ha.innerHTML = anHtml(false);
       document.getElementById('ovHalf').classList.add('show');
       sfx.whistle();
     } else if (match.half === 2 && match.clock >= HALF_SECONDS * 2) {
@@ -5413,6 +5468,7 @@ function applyMatchContext() {
 
 function restartMatch() {
   match.stats = { shotsH: 0, shotsA: 0, foulsH: 0, foulsA: 0, cardsH: 0, cardsA: 0, possH: 0, possA: 0 };
+  match.an = { h1: mkAn(), h2: mkAn() };
   applyMatchContext();
   for (const p of players) { p.off = false; p.yellows = 0; if (p.mesh) p.mesh.visible = true; }
   restart = null;
@@ -8257,6 +8313,8 @@ function doFullTime() {
   fillMatchCard('full', label, clockText());
   const fs = document.getElementById('fullStats');
   if (fs) fs.innerHTML = statsHtml();
+  const fa = document.getElementById('fullAn');
+  if (fa) fa.innerHTML = anHtml(true);
   const so = match.so;
   const d = match.scoreHome - match.scoreAway;
   let line;
