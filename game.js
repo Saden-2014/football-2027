@@ -1963,7 +1963,7 @@ function thinkAI(p, dt) {
     if (p.dive > 0) return;
     /* in the keeper drill the pad is the only thing that moves him: his own AI was
        shadowing the ball's line, so standing still saved almost everything */
-    if (p === controlled && match.training) return;
+    if (match.training && TRAIN.kind === 'keeper' && p.team === 1) return;
     const ownX = -side(p.team) * (HL - 1.4);    // HIS goal, not the other one
     const bd = Math.abs(ball.pos.x - ownX);
     /* he stands on the line between the ball and the middle of his goal, and the closer
@@ -5577,6 +5577,7 @@ function startMatch() {
 }
 
 function goMenu() {
+  stopTraining();          // a drill HUD was riding on top of a live match after pause-menu exit
   uiClick();
   setHud(false);
   app.screen = 'menu';
@@ -7197,6 +7198,8 @@ function trainSetup() {
     if (gk2) { gk2.pos.set(HL - 1.4, 0, 0); gk2.vel.set(0, 0, 0); }
     giveBall(p);
     TRAIN.target = mates[0] || null;
+    TRAIN.mates = mates.slice(0, 2);
+    TRAIN.boxSpots = [new THREE.Vector3(HL - 9, 0, 0), new THREE.Vector3(HL - 12, 0, -7)];
     TRAIN.kicked = false;
   } else if (kind === 'defending') {
     /* one man running at you with the ball, nobody else near: win it off him */
@@ -7222,6 +7225,10 @@ function trainSetup() {
     TRAIN.shooter = shooter || null;
     TRAIN.keeper = gk || null;
     TRAIN.touch = false;
+    TRAIN.fired = false;
+    TRAIN.aimed = false;
+    TRAIN.why = '';
+    TRAIN.saveRef = match.saveCam || 0;
     TRAIN.shootT = 1.1;                 // he takes it a moment after you set yourself
   } else if (kind === 'dribbling') {
     /* two men in the way, nobody else near: the drill is carrying it past them */
@@ -7295,6 +7302,7 @@ function startTraining(kind) {
   APP.setup.diff = st.diff || 'pro';
   applyDifficulty();
   TRAIN.on = true; TRAIN.kind = kind; TRAIN.shots = 0; TRAIN.goals = 0; TRAIN.wait = 0; TRAIN.last = '';
+  match.training = true;          // before the kick off, or KICK OFF banners inside the drill
   startFromApp();
   match.training = true;
   trainSetup();
@@ -7327,37 +7335,70 @@ function trainingWatch(dt) {
   }
   TRAIN.t += dt;
   if (TRAIN.kind === 'keeper') {
-    if (TRAIN.shootT > 0) {
+    /* a goal restarts the match and the engine hands control to an outfielder:
+       in this drill it always goes back to the keeper */
+    if (TRAIN.keeper && controlled !== TRAIN.keeper) setControlled(TRAIN.keeper);
+    /* hands off means hands off: nothing moves him but the pad */
+    if (TRAIN.keeper && !anyInput()) { TRAIN.keeper.vel.set(0, 0, 0); }
+    /* the strike animation releases the ball a moment later, so the aim is applied
+       when the ball actually leaves his foot, not when the button was pressed */
+    if (TRAIN.fired && !TRAIN.aimed && !ball.owner && Math.hypot(ball.vel.x, ball.vel.z) > 4) {
+      const gx2 = -HL, tz2 = (Math.random() < 0.5 ? -1 : 1) * (GOAL_W / 2 - 0.75);
+      const dx2 = gx2 - ball.pos.x, dz2 = tz2 - ball.pos.z, dd2 = Math.hypot(dx2, dz2) || 1;
+      const sp2 = Math.hypot(ball.vel.x, ball.vel.z) || 24;
+      ball.vel.x = dx2 / dd2 * sp2; ball.vel.z = dz2 / dd2 * sp2;
+      TRAIN.aimed = true;
+    }
+    if (!TRAIN.fired) {
       TRAIN.shootT -= dt;
-      if (TRAIN.shootT <= 0 && TRAIN.shooter && ball.owner === TRAIN.shooter) {
-        shoot(TRAIN.shooter);
-        /* he aims at a corner, not at the keeper: otherwise every shot is straight
-           at a keeper standing on his line and the drill saves itself */
-        const gx = -HL, tz = (Math.random() < 0.5 ? -1 : 1) * (2.4 + Math.random() * 1.6);
-        const dx = gx - ball.pos.x, dz = tz - ball.pos.z, dd = Math.hypot(dx, dz) || 1;
-        const sp = Math.hypot(ball.vel.x, ball.vel.z) || 24;
-        ball.vel.x = dx / dd * sp; ball.vel.z = dz / dd * sp;
+      if (TRAIN.shootT <= 0 && TRAIN.shooter) {
+        if (ball.owner === TRAIN.shooter) {
+          TRAIN.fired = true;
+          shoot(TRAIN.shooter);
+          /* he aims at a corner, not at the keeper: otherwise every shot is straight
+             at a keeper standing on his line and the drill saves itself */
+          const gx = -HL, tz = (Math.random() < 0.5 ? -1 : 1) * (2.4 + Math.random() * 1.6);
+          const dx = gx - ball.pos.x, dz = tz - ball.pos.z, dd = Math.hypot(dx, dz) || 1;
+          const sp = Math.hypot(ball.vel.x, ball.vel.z) || 24;
+          ball.vel.x = dx / dd * sp; ball.vel.z = dz / dd * sp;
+        } else if (TRAIN.shootT < -2.5) {
+          /* he never got the ball: hand it to him and let him strike */
+          giveBall(TRAIN.shooter); TRAIN.shootT = 0.35;
+        }
       }
       return;                          // nothing counts until he has struck it
     }
-    if (match.scoreAway > TRAIN.refAway) { trainRecord('GOAL'); return; }        // beaten
+    if (match.scoreAway > TRAIN.refAway) { TRAIN.why = 'conceded'; trainRecord('GOAL'); return; }   // beaten
     const gk = TRAIN.keeper || controlled;
     /* he touched it, and it did not go in: that is a save, whoever picks it up after */
-    if (gk && !ball.owner && ball.pos.y < 2.6 &&
-        Math.hypot(ball.pos.x - gk.pos.x, ball.pos.z - gk.pos.z) < 2.6) TRAIN.touch = true;
-    if ((match.saveCam || 0) > 0) { trainRecord('SAVED'); return; }              // the engine's own save state
-    if (ball.owner && ball.owner === gk) { trainRecord('SAVED'); return; }       // he held it
-    if (TRAIN.touch && (Math.abs(ball.pos.x) > HL + 0.6 || Math.abs(ball.pos.z) > HW + 0.6)) { trainRecord('SAVED'); return; }
-    if (TRAIN.touch && ball.owner && ball.owner.team === 1) { trainRecord('SAVED'); return; }
+    if (gk && !ball.owner && ball.pos.y < 2.4 &&
+        Math.hypot(ball.pos.x - gk.pos.x, ball.pos.z - gk.pos.z) < 1.3) TRAIN.touch = true;
+    /* the engine's save state is not used here: it was already lit from the warm-up
+       and it credited a save before the ball had even left the shooter's foot */
+    if (!TRAIN.aimed) return;               // nothing counts until the ball is on its way
+    if (ball.owner && ball.owner === gk) { TRAIN.why = 'held'; trainRecord('SAVED'); return; }       // he held it
+    if (TRAIN.touch && (Math.abs(ball.pos.x) > HL + 0.6 || Math.abs(ball.pos.z) > HW + 0.6)) { TRAIN.why = 'parryOut'; trainRecord('SAVED'); return; }
+    if (TRAIN.touch && ball.owner && ball.owner.team === 1) { TRAIN.why = 'parryHeld'; trainRecord('SAVED'); return; }
     /* the ball is nowhere near his goal: that is a miss by the shooter, not a save */
-    if (ball.owner && ball.owner.team === -1 && TRAIN.t > 2.5) { trainRecord('MISS'); return; }
-    if (ball.owner && ball.owner.team === 1 && ball.owner !== gk && TRAIN.t > 4) { trainRecord('MISS'); return; }
-    if (TRAIN.t > 9) { trainRecord('MISS'); return; }
+    if (ball.owner && ball.owner.team === -1 && TRAIN.t > 2.5) { TRAIN.why = 'shooterKept'; trainRecord('MISS'); return; }
+    if (ball.owner && ball.owner.team === 1 && ball.owner !== gk && TRAIN.t > 4) { TRAIN.why = 'pickedUp'; trainRecord('MISS'); return; }
+    if (TRAIN.t > 9) { TRAIN.why = 'timeout'; trainRecord('MISS'); return; }
     return;
   }
   if (TRAIN.kind === 'crossing') {
+    /* the two men hold their box spots: the AI was walking them back to x 31.5,
+       which is exactly the line the old box test used */
+    if (TRAIN.mates && TRAIN.boxSpots) {
+      TRAIN.mates.forEach((m, i) => {
+        const sp = TRAIN.boxSpots[i];
+        if (!sp) return;
+        const d = Math.hypot(m.pos.x - sp.x, m.pos.z - sp.z);
+        if (d > 1.2 && !m.air) { m.vel.x += (sp.x - m.pos.x) * 0.6; m.vel.z += (sp.z - m.pos.z) * 0.6; }
+      });
+    }
     /* the ball has to reach a man in the box: his feet or his head, both count */
-    const boxMan = ball.owner && ball.owner.team === 1 && ball.owner !== controlled && Math.abs(ball.owner.pos.x) > HL * 0.6;
+    const inBox = (q) => q && q.team === 1 && q !== controlled && q.pos.x > HL - 20;
+    const boxMan = ball.owner && inBox(ball.owner);
     if (boxMan) { trainRecord('GOAL'); return; }
     if (!ball.owner && TRAIN.t > 0.6) TRAIN.kicked = true;
     if (ball.owner && ball.owner.team === -1) { trainRecord('MISS'); return; }
@@ -7401,7 +7442,10 @@ function trainingWatch(dt) {
   if (TRAIN.t > 9) { trainRecord('MISS'); return; }
 }
 
-var trainReady = false;   // var, so it is readable during module load before TRAIN exists
+/* this line used to read `var trainReady = false;` and it runs AFTER the `trainReady = true`
+   up in the training screen build, so it reset the flag and stopTraining() always returned
+   early. That is why a drill HUD could ride on top of a live match. */
+var trainReady = true;
 function stopTraining() {
   if (!trainReady) return;
   TRAIN.on = false;
