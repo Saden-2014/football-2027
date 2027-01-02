@@ -7078,8 +7078,8 @@ const TRAIN_DRILLS = [
   { id: 'freekick', name: 'FREE KICK TRAINING', ic: '\uD83C\uDFAF', desc: 'Beat the wall and the keeper', live: true },
   { id: 'corner',   name: 'CORNER TRAINING', ic: '\uD83D\uDEA9', desc: 'Deliver and finish from corners', live: true },
   { id: 'fouls',    name: 'FOULS & SET PIECES', ic: '\u26A0', desc: 'Dead-ball situations', live: false },
-  { id: 'passing',  name: 'PASSING TRAINING', ic: '\u2194', desc: 'Weight and accuracy', live: false },
-  { id: 'shooting', name: 'SHOOTING TRAINING', ic: '\uD83E\uDD45', desc: 'Finishing from range', live: false },
+  { id: 'passing',  name: 'PASSING TRAINING', ic: '\u2194', desc: 'Find the man in space', live: true },
+  { id: 'shooting', name: 'SHOOTING TRAINING', ic: '\uD83E\uDD45', desc: 'Finish from 18-26 m', live: true },
   { id: 'dribbling',name: 'DRIBBLING TRAINING', ic: '\uD83D\uDC63', desc: 'Close control in space', live: false },
   { id: 'defending',name: 'DEFENDING TRAINING', ic: '\uD83D\uDEE1', desc: 'Tackling and positioning', live: false },
   { id: 'keeper',   name: 'GOALKEEPER TRAINING', ic: '\uD83E\uDD4C', desc: 'Saves and handling', live: false },
@@ -7149,6 +7149,28 @@ function trainSetup() {
     const x = gx - 26 - Math.random() * 6, z = (Math.random() - 0.5) * 14;
     beginRestart('freekick', 1, x, z);
     placeWall(-1, new THREE.Vector3(gx, 0, 0), new THREE.Vector3(x, 0, z));
+  } else if (kind === 'shooting') {
+    /* a shooting position with the keeper where he lives, not a set piece */
+    for (const q of players) {
+      if (q.team === 1 && q !== controlled && q.role !== 'GK') q.pos.set(-24 - Math.random() * 10, 0, (Math.random() - 0.5) * 30);
+    }
+    controlled.pos.set(26 + Math.random() * 8, 0, (Math.random() - 0.5) * 8);
+    controlled.vel.set(0, 0, 0);
+    giveBall(controlled);
+    TRAIN.target = null;
+  } else if (kind === 'passing') {
+    /* one man in space, a clear lane: the drill is the weight of the pass */
+    const mates = players.filter(q => q.team === 1 && q.role !== 'GK' && q !== controlled);
+    const mate = mates[0];
+    for (const q of players) {
+      if (q.team === -1) q.pos.set(-26, 0, (Math.random() - 0.5) * 30);
+      else if (q !== controlled && q !== mate) q.pos.set(-14 - Math.random() * 8, 0, (Math.random() - 0.5) * 30);
+    }
+    controlled.pos.set(0, 0, 0); controlled.vel.set(0, 0, 0);
+    if (mate) { mate.pos.set(14 + Math.random() * 6, 0, (Math.random() - 0.5) * 16); mate.vel.set(0, 0, 0); }
+    giveBall(controlled);
+    TRAIN.target = mate || null;
+    TRAIN.kicked = false;
   } else {
     beginRestart('corner', 1, gx, Math.random() < 0.5 ? HW : -HW);
   }
@@ -7156,6 +7178,8 @@ function trainSetup() {
   TRAIN.t = 0;
   const hud = document.getElementById('tcnHud');
   const nm = document.getElementById('tcnHudName');
+  const gl = document.getElementById('tcnHudGoalLbl');
+  if (gl) gl.textContent = kind === 'passing' ? 'COMPLETED' : 'GOALS';
   if (nm) nm.textContent = (TRAIN_DRILLS.find(d => d.id === kind) || {}).name || 'TRAINING';
   if (hud) hud.classList.add('show');
   trainHud();
@@ -7200,14 +7224,24 @@ function trainingWatch(dt) {
     return;
   }
   TRAIN.t += dt;
+  if (TRAIN.kind === 'passing') {
+    const t = TRAIN.target;
+    if (t && ball.owner === t) { trainRecord('GOAL'); return; }
+    if (!ball.owner && TRAIN.t > 0.5) TRAIN.kicked = true;
+    if (TRAIN.kicked && TRAIN.t > 5) { trainRecord('MISS'); return; }
+    return;
+  }
   if (match.scoreHome > TRAIN.refScore) { trainRecord('GOAL'); return; }
   const gk = players.find(p => p.team === -1 && p.role === 'GK');
   const held = ball.owner && ball.owner.role === 'GK';
+  /* an opponent on the ball means the attempt is over: saved by the keeper or
+     blocked by a defender */
+  if (ball.owner && ball.owner.team === -1) { trainRecord(ball.owner.role === 'GK' ? 'SAVED' : 'BLOCKED'); return; }
   const out = Math.abs(ball.pos.x) > HL + 0.5 || Math.abs(ball.pos.z) > HW + 0.5;
   const still = !ball.owner && Math.hypot(ball.vel.x, ball.vel.z) < 1.2 && ball.pos.y < 0.5 && TRAIN.t > 2.5;
   if (held) { trainRecord('SAVED'); return; }
   if (out || still) { trainRecord('MISS'); return; }
-  if (TRAIN.t > 14) { trainRecord('MISS'); return; }
+  if (TRAIN.t > 9) { trainRecord('MISS'); return; }
 }
 
 var trainReady = false;   // var, so it is readable during module load before TRAIN exists
