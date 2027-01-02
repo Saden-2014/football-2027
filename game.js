@@ -7100,22 +7100,22 @@ function trainStore() {
 }
 
 function renderTraining() {
-  const grid = document.getElementById('trGrid');
+  const grid = document.getElementById('tcnGrid');
   if (!grid) return;
   const store = trainStore();
   grid.innerHTML = TRAIN_DRILLS.map(d => {
     const st = store[d.id];
     const pct = st.shots ? Math.round(st.goals / st.shots * 100) : 0;
-    return '<div class="tr-card' + (d.live ? '' : ' soon') + '" data-drill="' + d.id + '">' +
-      (st.best ? '<span class="tr-badge">BEST ' + st.best + '</span>' : '') +
-      '<span class="tr-ic">' + d.ic + '</span>' +
+    return '<div class="tcn-card' + (d.live ? '' : ' soon') + '" data-drill="' + d.id + '">' +
+      (st.best ? '<span class="tcn-badge">BEST ' + st.best + '</span>' : '') +
+      '<span class="tcn-ic">' + d.ic + '</span>' +
       '<b>' + d.name + '</b><p>' + (d.live ? d.desc : 'coming next') + '</p>' +
-      (d.live ? '<div class="tr-diff">' + TRAIN_DIFFS.map(k =>
+      (d.live ? '<div class="tcn-diff">' + TRAIN_DIFFS.map(k =>
         '<span class="' + (st.diff === k[0] ? 'on' : '') + '" data-trdiff="' + d.id + ':' + k[0] + '">' + k[1] + '</span>').join('') + '</div>' +
-        '<div class="tr-bar"><s style="width:' + pct + '%"></s></div>' : '') +
+        '<div class="tcn-bar"><s style="width:' + pct + '%"></s></div>' : '') +
       '</div>';
   }).join('');
-  const bestEl = document.getElementById('trBest');
+  const bestEl = document.getElementById('tcnBest');
   if (bestEl) bestEl.textContent = String(Math.max(0, ...TRAIN_DRILLS.map(d => store[d.id].best || 0)));
   grid.querySelectorAll('[data-trdiff]').forEach(el => el.onclick = (ev) => {
     ev.stopPropagation();
@@ -7154,15 +7154,15 @@ function trainSetup() {
   }
   TRAIN.refScore = match.scoreHome;
   TRAIN.t = 0;
-  const hud = document.getElementById('trHud');
-  const nm = document.getElementById('trHudName');
+  const hud = document.getElementById('tcnHud');
+  const nm = document.getElementById('tcnHudName');
   if (nm) nm.textContent = (TRAIN_DRILLS.find(d => d.id === kind) || {}).name || 'TRAINING';
   if (hud) hud.classList.add('show');
   trainHud();
 }
 
 function trainHud() {
-  const g = document.getElementById('trHudGoals'), sh = document.getElementById('trHudShots'), last = document.getElementById('trHudLast');
+  const g = document.getElementById('tcnHudGoals'), sh = document.getElementById('tcnHudShots'), last = document.getElementById('tcnHudLast');
   if (g) g.textContent = TRAIN.goals;
   if (sh) sh.textContent = TRAIN.shots;
   if (last) last.textContent = TRAIN.last || '--';
@@ -7214,7 +7214,7 @@ var trainReady = false;   // var, so it is readable during module load before TR
 function stopTraining() {
   if (!trainReady) return;
   TRAIN.on = false;
-  const hud = document.getElementById('trHud');
+  const hud = document.getElementById('tcnHud');
   if (hud) hud.classList.remove('show');
 }
 
