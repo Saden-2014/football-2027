@@ -339,13 +339,17 @@ function makeLedTexture(text) {
   const x = c.getContext('2d');
   x.fillStyle = '#0a2f8f'; x.fillRect(0, 0, 1024, 64);
   x.fillStyle = '#0f47d0'; x.fillRect(0, 0, 1024, 26);
-  x.font = 'bold 30px Arial';
+  /* big enough to read off the pitch-side boards at gameplay distance */
+  let fs = 46;
+  do { x.font = 'bold ' + fs + 'px Arial'; fs -= 2; } while (x.measureText(text).width > 980 && fs > 18);
   x.textAlign = 'center'; x.textBaseline = 'middle';
   x.fillStyle = '#eaf3ff';
   x.fillText(text, 512, 34);
+  x.fillStyle = 'rgba(150,200,255,.55)';
+  x.fillRect(0, 60, 1024, 4);
   const tex = new THREE.CanvasTexture(c);
   tex.wrapS = THREE.RepeatWrapping;
-  tex.repeat.set(4, 1);
+  tex.repeat.set(2, 1);          // twice the size, so the branding reads from the pitch
   tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
 }
@@ -379,7 +383,7 @@ function makeScreenTexture() {
 }
 
 const crowdTex = makeCrowdTexture();
-const ledTex = makeLedTexture('FOOTBALL 2027   \u2022   PLAY TOGETHER   \u2022   DREAM BIG');
+const ledTex = makeLedTexture('DAHDOHY   \u2022   PREP 2027   \u2022   FOOTBALL 2027');
 const bannerTex = makeBannerTexture();
 const screenTex = makeScreenTexture();
 initCrowdDots(3800);
@@ -1373,8 +1377,11 @@ function airStrike(p, mul) {
   if (ball.owner) return false;
   const dx = ball.pos.x - p.pos.x, dz = ball.pos.z - p.pos.z;
   const d = Math.hypot(dx, dz), y = ball.pos.y;
-  if (d > 1.55 || y < 0.35 || y > 2.45) return false;
-  const header = y > 1.30;
+  if (y < 0.35 || y > 2.45) return false;
+  const header = y > 1.15;
+  /* a man can lean or take a step into a ball at head height, so the head is not
+     held to the same reach as a foot: this is what a real cross needs */
+  if (d > (header ? 2.15 : 1.55)) return false;
   const goalX = side(p.team) * HL;
   const gk = players.find(o => o.team !== p.team && o.role === 'GK');
   const toGoal = Math.hypot(goalX - p.pos.x, ball.pos.z - p.pos.z);
@@ -1413,11 +1420,16 @@ function releaseAir(p) {
   const a = p.air; if (!a || a.hit) return;
   a.hit = true;
   const dx = ball.pos.x - p.pos.x, dz = ball.pos.z - p.pos.z;
-  if (Math.hypot(dx, dz) > 2.0) return;         // it never came within reach
+  if (Math.hypot(dx, dz) > (a.kind === 'head' ? 2.45 : 2.0)) return;   // it never came within reach
   ballTo(a.target, a.power, a.lift, p);
   match.shotCam = 0.85;
   if (p.team === 1) match.stats.shotsH++; else match.stats.shotsA++;
-  if (p === controlled) showHint(a.kind === 'head' ? 'Header!' : 'Volley!', 900);
+  if (a.kind === 'head') {
+    /* the contact is a fraction of a second: hold it so it can be seen */
+    slowT = Math.max(slowT, SLOW_LEN * 0.85);
+    cameraShake(0.15, 0.18);
+    showHint('HEADER!', 1200);
+  } else if (p === controlled) showHint('Volley!', 900);
 }
 
 /* how crowded the lane between two points is: 0 is clear, bigger is worse */
@@ -1649,8 +1661,18 @@ function loftedPass(p, mul) {
   const d = Math.max(2, Math.hypot(tgt.x - ball.pos.x, tgt.z - ball.pos.z));
   const T = THREE.MathUtils.clamp(0.5 + d * 0.055, 0.55, 1.9) /
             THREE.MathUtils.clamp(mul || 1, 0.8, 1.3);
-  const vy = 0.5 * GRAVITY * T;            // real vertical velocity, so it visibly climbs
-  const vh = (d / T) * 1.18;
+  let vy = 0.5 * GRAVITY * T;              // real vertical velocity, so it visibly climbs
+  let vh = (d / T) * 1.18;
+  /* a cross into the box is aimed at a man, not into space: it is struck flat and
+     hard so it arrives at HIS head, which is the only way a header can happen */
+  const crossing = q && d > 12 && (q.pos.x - p.pos.x) * side(p.team) > 8 &&
+                   Math.abs(q.pos.x) > HL * 0.52 && Math.abs(q.pos.z) < HW * 0.72;
+  if (crossing) {
+    vh = THREE.MathUtils.clamp(d / T, 15, 23);
+    const Tc = d / vh;
+    const arriveY = 1.85;                  // head height at the man he is aiming at
+    vy = (arriveY - BALL_R + 0.5 * GRAVITY * Tc * Tc) / Tc;
+  }
   pendingOffside = q && isOffside(p, q) ? { player: q, team: p.team, t: 3.0 } : null;
   offsideExempt = false;
   ballTo(tgt, vh, vy, p);
@@ -1659,6 +1681,33 @@ function loftedPass(p, mul) {
     q.receiveAt = tgt.clone();
   }
   if (p === controlled) showHint('Lofted pass', 700);
+  return true;
+}
+
+/* A CROSS: from wide, at a man in the box, struck flat enough to reach his head.
+   Without this the AI only ever played the ball along the ground into the box and
+   a header could not happen in a real match. */
+function crossBall(p) {
+  if (!p || p.down > 0 || ball.owner !== p || p.kickCd > 0) return false;
+  let best = null, bestScore = -1e9;
+  for (const q of players) {
+    if (q.team !== p.team || q === p || q.off || q.role === 'GK' || q.down > 0) continue;
+    if (Math.abs(q.pos.x) < HL * 0.55 || Math.abs(q.pos.z) > 20) continue;
+    const open = Math.min(...players.filter(o => o.team !== p.team).map(o => o.pos.distanceTo(q.pos)), 30);
+    const s = open - Math.hypot(q.pos.x - p.pos.x, q.pos.z - p.pos.z) * 0.12;
+    if (s > bestScore) { bestScore = s; best = q; }
+  }
+  if (!best) return false;
+  const tgt = new THREE.Vector3(best.pos.x + best.vel.x * 0.35, 0, best.pos.z + best.vel.z * 0.35);
+  const d = Math.max(6, Math.hypot(tgt.x - ball.pos.x, tgt.z - ball.pos.z));
+  const vh = THREE.MathUtils.clamp(d / 1.05, 15, 23);
+  const T = d / vh;
+  const vy = (1.85 - BALL_R + 0.5 * GRAVITY * T * T) / T;   // arrives at his head
+  pendingOffside = isOffside(p, best) ? { player: best, team: p.team, t: 3.0 } : null;
+  ballTo(tgt, vh, vy, p);
+  best.receiveT = T + 0.7;
+  best.receiveAt = tgt.clone();
+  if (p === controlled) showHint('Cross', 700);
   return true;
 }
 
@@ -1932,9 +1981,15 @@ function thinkAI(p, dt) {
   /* a ball arriving at head height from a cross or a lofted pass: whoever gets
      to it first heads it. The man it was aimed at used to be excluded here, so a
      cross could never be headed by the player it was aimed at. */
-  if (!ball.owner && !p.air && !p.strike && ball.pos.y > 1.05 && ball.pos.y < 2.45) {
+  if (!ball.owner && !p.air && !p.strike && ball.pos.y > 0.95 && ball.pos.y < 2.5) {
     const ad = Math.hypot(ball.pos.x - p.pos.x, ball.pos.z - p.pos.z);
-    if (ad < 1.6 && Math.random() < dt * 9) { if (airStrike(p, 0.9)) return; }
+    if (ad < (ball.pos.y > 1.15 ? 2.15 : 1.6) && Math.random() < dt * 14) { if (airStrike(p, 0.95)) return; }
+    /* a cross falling towards him: get under it rather than watch it land */
+    if (ball.vel.y < 0 && ad < 7.5) {
+      const lead = THREE.MathUtils.clamp((ball.pos.y - 1.75) / Math.max(0.6, -ball.vel.y), 0, 0.45);
+      const px = ball.pos.x + ball.vel.x * lead, pz = ball.pos.z + ball.vel.z * lead;
+      if (Math.hypot(px - p.pos.x, pz - p.pos.z) < 3.2) { steerTo(p, px, pz, 1.0, dt); return; }
+    }
   }
 
   /* a lofted ball is on its way to him: run onto the landing spot and take it
@@ -1970,6 +2025,10 @@ function thinkAI(p, dt) {
     }
     const range = p.team === -1 ? DIFF.shootRange : 26;
     if (distGoal < range && Math.abs(p.pos.z) < 26 && Math.random() < dt * 1.1) { shoot(p); return; }
+    /* out wide in the last third with a man in the box: put it on his head */
+    const wide = Math.abs(p.pos.z) > HW * 0.5;
+    const inLastThird = p.pos.x * side(p.team) > HL * 0.5;
+    if (wide && inLastThird && p.kickCd <= 0 && Math.random() < dt * 2.2) { if (crossBall(p)) return; }
     if (pressure < 4.2 && Math.random() < dt * 0.9) { pass(p, true); return; }
     if (Math.random() < dt * 0.3) { pass(p, false); return; }
     // dribble toward goal
@@ -5372,7 +5431,6 @@ function animate(now) {
   if (!match.paused) updateMatch(sdt);
   updateCamera(sdt);
   updateHud(dt);
-  updateAdStrip();
   const t1 = performance.now();
   renderer.render(scene, camera);
   const t2 = performance.now();
@@ -5586,17 +5644,6 @@ window.__uiReady = true;
 window.addEventListener('keydown', () => document.body.classList.add('kb'), { once: true });
 window.addEventListener('touchstart', () => document.body.classList.remove('kb'), { passive: true });
 
-/* the ad strip: only on the menus and on the pause screen, so it can never eat a
-   tap during play */
-let adShown = null;
-function updateAdStrip() {
-  const el = document.getElementById('adstrip');
-  if (!el) return;
-  const pauseOpen = ovPause && ovPause.classList.contains('show');
-  const on = pauseOpen || app.screen !== 'match';
-  if (on !== adShown) { adShown = on; el.classList.toggle('on', on); }
-}
-
 /* the skip button: one tap and the goal sequence is over */
 (() => {
   const el = document.getElementById('skipBtn');
@@ -5612,7 +5659,7 @@ window.__fb = {
   startMatch, startIntro, goMenu,
   pass, shoot, clearBall, giveBall, doTackle, hardTackle, switchPlayer, updateMode, airStrike,
   normalShot, drivenShot, lobShot, powerShot, fakeShot, loftedPass, loftedTarget, classifyGesture,
-  tackleContact, tackleOutcome, deflectBall, clearBallFor, clearAway, startChallenge, resolveChallenge,
+  tackleContact, tackleOutcome, deflectBall, clearBallFor, clearAway, crossBall, startChallenge, resolveChallenge,
   decideDefence, bestChallenger, ballMeeting, keeperGoalKick, keeperRelease, keeperDistribute, setPieceShape,
   updateMatch,
   skill, SK, skillBusy, skillRoll, skillStepOver, skillDragBack, skillRainbow, knockUp, spinTurn, knockForward, rainbowFlick,
@@ -5706,8 +5753,34 @@ const SAVE_KEY = 'fb2027.save.v1';
 const APP = {
   home: 'alex', away: 'nile', mode: 'quick', filter: 'all', query: '',
   setup: { stadium: 'night', diff: 'pro', half: 180, weather: 'clear', time: 'night', extraTime: false, penalties: false, awayKit: 'auto' },
-  lastResult: null
+  lastResult: null,
+  coins: 500          // the club's money: earned from matches, spent in the market
 };
+
+/* what a match pays: a result bonus plus a goal bonus, so a win is worth more
+   than a draw and a draw more than a loss, and goals always pay a little */
+function matchCoins(home, away) {
+  const win = 150, draw = 75, loss = 40, perGoal = 25;
+  const base = home > away ? win : home === away ? draw : loss;
+  return base + home * perGoal;
+}
+
+function awardCoins() {
+  const gained = matchCoins(match.scoreHome, match.scoreAway);
+  APP.coins = (APP.coins || 0) + gained;
+  saveApp();
+  renderCoins();
+  return gained;
+}
+
+function renderCoins() {
+  const el = document.getElementById('apCoins');
+  if (el) el.textContent = (APP.coins || 0).toLocaleString('en-US');
+  const el2 = document.getElementById('tmCoins');
+  if (el2) el2.textContent = (APP.coins || 0).toLocaleString('en-US');
+}
+
+renderCoins();          // APP exists by the time this line runs
 
 /* ---------------------------------------------------------
    save slots
@@ -5720,7 +5793,7 @@ const SLOTS_KEY = 'fb2027.slots.v1';
 
 function appSnapshot() {
   return { home: APP.home, away: APP.away, mode: APP.mode, setup: APP.setup, lastResult: APP.lastResult,
-    comps: APP.comps, activeComp: APP.activeComp, squad: APP.squad, trophies: APP.trophies };
+    comps: APP.comps, activeComp: APP.activeComp, squad: APP.squad, trophies: APP.trophies, coins: APP.coins };
 }
 function freshSnapshot() {
   return { home: 'alex', away: 'nile', mode: 'quick', setup: Object.assign({}, APP.setup),
@@ -5760,6 +5833,7 @@ function applySlotData(s) {
   APP.comps = s.comps;
   APP.activeComp = s.activeComp || null;
   APP.squad = s.squad || null;
+  APP.coins = typeof s.coins === 'number' ? s.coins : (APP.coins || 500);
   APP.trophies = s.trophies;
 }
 
@@ -6840,6 +6914,7 @@ function applySquad() {
 
 let tmPick = -1;
 function renderTeamMgmt() {
+  renderCoins();
   const sq = squadNow();
   const forms = $('tmForms'), xi = $('tmXI'), bench = $('tmBench');
   if (!forms || !xi) return;
@@ -7200,6 +7275,7 @@ function startEtBreak() {
 
 function doFullTime() {
   say('full', true);
+  const coinsWon = awardCoins();
   match.phase = 'fulltime';
   const label = match.soWinner ? 'PENALTIES' : (match.et ? 'AFTER EXTRA TIME' : 'FULL TIME');
   fillMatchCard('full', label, clockText());
@@ -7214,7 +7290,7 @@ function doFullTime() {
     line = d === 0 ? 'A draw.' : (d > 0 ? teamName(1) + ' win.' : teamName(-1) + ' win.');
   }
   const fl = document.getElementById('fullLine');
-  if (fl) fl.textContent = line;
+  if (fl) fl.textContent = line + '  +' + coinsWon + ' coins';
   document.getElementById('ovFull').classList.add('show');
   const bh = document.getElementById('btnHighlights');
   if (bh) bh.style.display = match.clips.length ? '' : 'none';
