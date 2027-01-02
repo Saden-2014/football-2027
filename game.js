@@ -7081,8 +7081,8 @@ const TRAIN_DRILLS = [
   { id: 'passing',  name: 'PASSING TRAINING', ic: '\u2194', desc: 'Find the man in space', live: true },
   { id: 'shooting', name: 'SHOOTING TRAINING', ic: '\uD83E\uDD45', desc: 'Finish from 18-26 m', live: true },
   { id: 'dribbling',name: 'DRIBBLING TRAINING', ic: '\uD83D\uDC63', desc: 'Carry it past two men', live: true },
-  { id: 'defending',name: 'DEFENDING TRAINING', ic: '\uD83D\uDEE1', desc: 'Tackling and positioning', live: false },
-  { id: 'keeper',   name: 'GOALKEEPER TRAINING', ic: '\uD83E\uDD4C', desc: 'Saves and handling', live: false },
+  { id: 'defending',name: 'DEFENDING TRAINING', ic: '\uD83D\uDEE1', desc: 'Win it off the man running at you', live: true },
+  { id: 'keeper',   name: 'GOALKEEPER TRAINING', ic: '\uD83E\uDD4C', desc: 'Stop shots on your goal', live: true },
   { id: 'crossing', name: 'CROSSING TRAINING', ic: '\u27A1', desc: 'Deliver into the box', live: false },
   { id: 'touch',    name: 'FIRST TOUCH TRAINING', ic: '\u2728', desc: 'Control the ball dead', live: false },
   { id: 'skills',   name: 'SKILL MOVES TRAINING', ic: '\uD83C\uDF00', desc: 'The seven skills, on the clock', live: false },
@@ -7143,12 +7143,37 @@ function trainSetup() {
   if (replay) { replay = null; ringMesh.visible = true; replayBadge(false); }
   for (const p of players) { p.air = null; p.strike = null; p.down = 0; p.off = false; p.stamina = 1; }
   const gx = HL;
+  if (kind !== 'keeper') {
+    const out = players.find(q => q.team === 1 && q.role !== 'GK');
+    if (out) setControlled(out);
+  }
   if (kind === 'penalty') {
     awardPenalty(1, gx);
   } else if (kind === 'freekick') {
     const x = gx - 26 - Math.random() * 6, z = (Math.random() - 0.5) * 14;
     beginRestart('freekick', 1, x, z);
     placeWall(-1, new THREE.Vector3(gx, 0, 0), new THREE.Vector3(x, 0, z));
+  } else if (kind === 'defending') {
+    /* one man running at you with the ball, nobody else near: win it off him */
+    const p = controlled;
+    for (const q of players) { if (q !== p && q.team === 1) q.pos.set(-32 - Math.random() * 8, 0, (Math.random() - 0.5) * 30); }
+    const att = players.find(q => q.team === -1 && q.role === 'ATT') || players.find(q => q.team === -1 && q.role !== 'GK');
+    for (const q of players) { if (q.team === -1 && q !== att) q.pos.set(32 + Math.random() * 8, 0, (Math.random() - 0.5) * 30); }
+    p.pos.set(0, 0, 0); p.vel.set(0, 0, 0);
+    if (att) { att.pos.set(9, 0, (Math.random() - 0.5) * 4); att.vel.set(0, 0, 0); giveBall(att); }
+    TRAIN.attacker = att || null;
+  } else if (kind === 'keeper') {
+    /* you are the keeper: the pad moves him, an attacker shoots from the edge of the box */
+    const gk = players.find(q => q.team === 1 && q.role === 'GK');
+    const shooter = players.find(q => q.team === -1 && q.role === 'ATT') || players.find(q => q.team === -1 && q.role !== 'GK');
+    for (const q of players) {
+      if (q === gk || q === shooter) continue;
+      q.pos.set(q.team === 1 ? -38 : 38, 0, (Math.random() - 0.5) * 30);
+    }
+    if (gk) { setControlled(gk); gk.pos.set(HL - 1.4, 0, 0); gk.vel.set(0, 0, 0); }
+    if (shooter) { shooter.pos.set(HL - 17, 0, (Math.random() - 0.5) * 9); shooter.vel.set(0, 0, 0); giveBall(shooter); }
+    TRAIN.shooter = shooter || null;
+    TRAIN.shootT = 1.1;                 // he takes it a moment after you set yourself
   } else if (kind === 'dribbling') {
     /* two men in the way, nobody else near: the drill is carrying it past them */
     for (const q of players) {
@@ -7187,11 +7212,13 @@ function trainSetup() {
     beginRestart('corner', 1, gx, Math.random() < 0.5 ? HW : -HW);
   }
   TRAIN.refScore = match.scoreHome;
+  TRAIN.refAway = match.scoreAway;
   TRAIN.t = 0;
   const hud = document.getElementById('tcnHud');
   const nm = document.getElementById('tcnHudName');
   const gl = document.getElementById('tcnHudGoalLbl');
-  if (gl) gl.textContent = kind === 'passing' ? 'COMPLETED' : kind === 'dribbling' ? 'PAST THEM' : 'GOALS';
+  if (gl) gl.textContent = kind === 'passing' ? 'COMPLETED' : kind === 'dribbling' ? 'PAST THEM'
+    : kind === 'defending' ? 'WON' : kind === 'keeper' ? 'SAVES' : 'GOALS';
   if (nm) nm.textContent = (TRAIN_DRILLS.find(d => d.id === kind) || {}).name || 'TRAINING';
   if (hud) hud.classList.add('show');
   trainHud();
@@ -7216,12 +7243,13 @@ function startTraining(kind) {
 }
 
 function trainRecord(result) {
+  const okResult = TRAIN.kind === 'keeper' ? 'SAVED' : 'GOAL';
   TRAIN.shots++;
-  if (result === 'GOAL') TRAIN.goals++;
+  if (result === okResult) TRAIN.goals++;
   TRAIN.last = result;
   const st = trainStore()[TRAIN.kind];
   st.shots = (st.shots || 0) + 1;
-  if (result === 'GOAL') st.goals = (st.goals || 0) + 1;
+  if (result === okResult) st.goals = (st.goals || 0) + 1;
   if (TRAIN.goals > (st.best || 0)) st.best = TRAIN.goals;
   saveApp(); trainHud();
   TRAIN.wait = 1.6;              // a moment to see the result, then the next ball
@@ -7236,6 +7264,28 @@ function trainingWatch(dt) {
     return;
   }
   TRAIN.t += dt;
+  if (TRAIN.kind === 'keeper') {
+    if (TRAIN.shootT > 0) {
+      TRAIN.shootT -= dt;
+      if (TRAIN.shootT <= 0 && TRAIN.shooter && ball.owner === TRAIN.shooter) shoot(TRAIN.shooter);
+      return;                          // nothing counts until he has struck it
+    }
+    if (match.scoreAway > TRAIN.refAway) { trainRecord('GOAL'); return; }        // beaten
+    /* the engine's own save state, a ball he held, or a ball parried to a defender */
+    if ((match.saveCam || 0) > 0) { trainRecord('SAVED'); return; }
+    if (ball.owner && ball.owner.role === 'GK') { trainRecord('SAVED'); return; }
+    if (ball.owner && ball.owner.team === 1 && ball.owner.role !== 'GK') { trainRecord('SAVED'); return; }
+    if (Math.abs(ball.pos.x) > HL + 0.6 || Math.abs(ball.pos.z) > HW + 0.6) { trainRecord('SAVED'); return; }  // wide of the goal
+    if (ball.owner && ball.owner.team === -1 && TRAIN.t > 2.5) { trainRecord('MISS'); return; }
+    if (TRAIN.t > 9) { trainRecord('MISS'); return; }
+    return;
+  }
+  if (TRAIN.kind === 'defending') {
+    if (ball.owner === controlled) { trainRecord('GOAL'); return; }        // GOAL here reads as WON
+    if (TRAIN.attacker && TRAIN.attacker.pos.x < -9) { trainRecord('MISS'); return; }
+    if (TRAIN.t > 10) { trainRecord('MISS'); return; }
+    return;
+  }
   if (TRAIN.kind === 'dribbling') {
     /* past them with the ball still at his feet */
     if (ball.owner === controlled && controlled.pos.x > 12) { trainRecord('GOAL'); return; }
